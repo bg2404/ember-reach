@@ -5,7 +5,8 @@ import {
   Bike,
   Bookmark,
   Car,
-  Compass,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   Flame,
   Footprints,
@@ -17,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -34,9 +36,8 @@ import type {
   TravelMode,
 } from "@/lib/types";
 import { DEMO_PRESETS } from "@/lib/data/presets";
-import { formatUsd } from "@/lib/ember/pricing";
 import { MapView } from "@/components/MapView";
-import { PlaceCard, PlaceDetailDrawer } from "@/components/PlaceCard";
+import { PlaceCard, PlaceDetailView } from "@/components/PlaceCard";
 import { BudgetLedger } from "@/components/BudgetLedger";
 
 interface ServerConfig {
@@ -59,6 +60,9 @@ export function EmberReachApp() {
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKeyModal, setShowKeyModal] = useState(false);
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [showTravelControls, setShowTravelControls] = useState(false);
 
   const [activePresetId, setActivePresetId] = useState<string>(initial.id);
   const [originA, setOriginA] = useState<OriginPin>(initial.originA);
@@ -92,7 +96,6 @@ export function EmberReachApp() {
 
   const abortRef = useRef<AbortController | null>(null);
 
-  // Load server config on mount
   useEffect(() => {
     fetch("/api/config")
       .then((r) => r.json())
@@ -127,10 +130,9 @@ export function EmberReachApp() {
       setIsRunning(true);
       setErrorMsg(null);
       setActiveGlobalTheme("All");
-      setStatusMessage("Computing road-network isochrone via Valhalla…");
+      setStatusMessage("Computing road-network reachability via Valhalla…");
 
       try {
-        // 1. Compute Valhalla road-network isochrone(s) + Turf intersection
         const isoRes = await fetch("/api/isochrone", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -158,11 +160,10 @@ export function EmberReachApp() {
           return;
         }
 
-        // 2. Filter places inside the active polygon
         setStatusMessage(
           oB
-            ? "Clipping venues inside the 2-person fair overlap zone…"
-            : "Finding venues inside your road-network reachability zone…"
+            ? "Finding venues inside the 2-person fair overlap zone…"
+            : "Finding venues inside your travel boundary…"
         );
         const placesRes = await fetch("/api/places", {
           method: "POST",
@@ -192,7 +193,7 @@ export function EmberReachApp() {
             topPickId: "",
             comparisonNote:
               placesData.note ||
-              "Try widening your travel time or switching to Live OSM mode if your pin is outside San Francisco.",
+              "Try widening your travel time or switching to Live OSM / Google Places if your pin is outside SF.",
             finalists: [],
           });
           setStatusMessage("");
@@ -200,9 +201,8 @@ export function EmberReachApp() {
           return;
         }
 
-        // 3. Stream Muse Ember 3-stage pipeline via SSE
         setStatusMessage(
-          `Sending ${placesData.places.length} reachable venues to Muse Ember…`
+          `Analyzing ${placesData.places.length} reachable places with Muse Ember…`
         );
         const analyzeRes = await fetch("/api/analyze", {
           method: "POST",
@@ -269,7 +269,6 @@ export function EmberReachApp() {
     [originA, originB, query, customThemes, includeVision, useLocalCache, dataSource, apiKeyInput]
   );
 
-  // Auto-run the initial showcase preset on mount so the map is immediately alive!
   const didAutoRun = useRef(false);
   useEffect(() => {
     if (didAutoRun.current) return;
@@ -286,6 +285,7 @@ export function EmberReachApp() {
     setCustomThemes(preset.customThemes);
     setIncludeVision(preset.includeVision);
     setSelectedPlaceId(null);
+    setSidebarOpen(true);
     setDataSource("sf-curated");
     runSearch({
       originA: preset.originA,
@@ -315,6 +315,7 @@ export function EmberReachApp() {
         }));
       }
       setActivePresetId("custom");
+      setShowTravelControls(true);
     },
     [activePlacementPin, originB]
   );
@@ -334,6 +335,7 @@ export function EmberReachApp() {
         reverse: false,
       });
       setActivePlacementPin("B");
+      setShowTravelControls(true);
     }
     setActivePresetId("custom");
   };
@@ -351,6 +353,11 @@ export function EmberReachApp() {
     );
   };
 
+  const handleSelectPlace = useCallback((id: string) => {
+    setSelectedPlaceId(id);
+    setSidebarOpen(true);
+  }, []);
+
   const availableThemes = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of analyzedPlaces) {
@@ -361,7 +368,7 @@ export function EmberReachApp() {
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
       .map(([t]) => t)
-      .slice(0, 10);
+      .slice(0, 8);
   }, [analyzedPlaces]);
 
   const visiblePlaces = useMemo(() => {
@@ -379,107 +386,599 @@ export function EmberReachApp() {
     [analyzedPlaces, selectedPlaceId]
   );
 
+  const modeLabel = (m: TravelMode) =>
+    m === "pedestrian" ? "walk" : m === "bicycle" ? "bike" : "drive";
+
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090c12]">
-      {/* Top Navigation Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 bg-[#0c1019] px-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-400 text-slate-950 shadow-lg shadow-orange-950/50">
-            <Flame className="h-4.5 w-4.5 stroke-[2.5]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-sm font-bold tracking-tight text-white">
-                EmberReach
-              </h1>
-              <span className="rounded-md bg-orange-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-orange-300 ring-1 ring-orange-500/30">
-                muse-ember-1.0
-              </span>
+    <div className="relative h-screen w-screen overflow-hidden bg-[#f8f4f0]">
+      {/* Full-Bleed Interactive Google-Maps-Style Canvas */}
+      <div className="absolute inset-0">
+        <MapView
+          originA={originA}
+          originB={originB}
+          isochrone={isochrone}
+          places={analyzedPlaces.length > 0 ? visiblePlaces : rawPlaces}
+          selectedPlaceId={selectedPlaceId}
+          topPickId={synthesis?.topPickId ?? null}
+          activePlacementPin={activePlacementPin}
+          sidebarOpen={sidebarOpen}
+          onMapClickPin={handleMapClickPin}
+          onSelectPlace={handleSelectPlace}
+        />
+      </div>
+
+      {/* Left Google Maps White Sheet + Edge Collapse Handle */}
+      <aside
+        className={`gmaps-shadow-lg absolute bottom-0 left-0 top-0 z-30 flex w-[408px] max-w-[92vw] flex-col bg-white transition-transform duration-300 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
+        {/* Edge Collapse Tab (Classic Google Maps) */}
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((v) => !v)}
+          aria-label={sidebarOpen ? "Collapse side panel" : "Expand side panel"}
+          className="gmaps-shadow absolute -right-6 top-1/2 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-slate-200 bg-white text-[#5f6368] hover:bg-slate-50 hover:text-[#202124]"
+        >
+          {sidebarOpen ? (
+            <ChevronLeft className="h-4 w-4" />
+          ) : (
+            <ChevronRight className="h-4 w-4" />
+          )}
+        </button>
+
+        {selectedPlace ? (
+          <PlaceDetailView
+            place={selectedPlace}
+            originA={originA}
+            originB={originB}
+            isSaved={savedIds.includes(selectedPlace.id)}
+            onBack={() => setSelectedPlaceId(null)}
+            onToggleSave={() => toggleSavePlace(selectedPlace.id)}
+          />
+        ) : (
+          <>
+            {/* Top Search Bar Area (Google Maps Omnibox Style) */}
+            <div className="border-b border-slate-200 px-3.5 pb-3 pt-3.5">
+              {/* Brand Micro-Header */}
+              <div className="mb-2 flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-sm">
+                    <Flame className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-sm font-bold tracking-tight text-[#202124]">
+                    EmberReach
+                  </span>
+                  <span className="rounded-full bg-orange-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-700 ring-1 ring-orange-200">
+                    muse-ember-1.0
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowTravelControls((v) => !v)}
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    showTravelControls
+                      ? "bg-[#e8f0fe] text-[#1a73e8]"
+                      : "bg-slate-100 text-[#3c4043] hover:bg-slate-200"
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  {showTravelControls ? "Hide options" : "Reach & filters"}
+                </button>
+              </div>
+
+              {/* Google Maps–Style Rounded Search Input */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  runSearch();
+                }}
+                className="gmaps-shadow flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-2 focus-within:border-[#1a73e8]"
+              >
+                <Search className="h-4 w-4 shrink-0 text-[#5f6368]" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Describe vibe, Wi-Fi, patio, noise…"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-[#202124] placeholder-[#80868b] focus:outline-none"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => setQuery("")}
+                    className="rounded-full p-0.5 text-[#5f6368] hover:bg-slate-100"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={isRunning}
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-[#1a73e8] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#1765cc] disabled:opacity-60"
+                >
+                  {isRunning ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    "Go"
+                  )}
+                </button>
+              </form>
+
+              {/* Compact Reachability Summary Strip */}
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePlacementPin("A");
+                    setShowTravelControls(true);
+                  }}
+                  className="flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-medium text-[#c5221f] hover:bg-red-100"
+                >
+                  <span className="font-bold">A</span>
+                  <span className="max-w-[115px] truncate">{originA.label}</span>
+                  <span>
+                    · {originA.minutes}m {modeLabel(originA.mode)}
+                  </span>
+                </button>
+
+                {originB ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActivePlacementPin("B");
+                      setShowTravelControls(true);
+                    }}
+                    className="flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-medium text-[#1967d2] hover:bg-blue-100"
+                  >
+                    <span className="font-bold">B</span>
+                    <span className="max-w-[95px] truncate">{originB.label}</span>
+                    <span>· {originB.minutes}m</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={toggleOriginB}
+                    className="flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-0.5 font-medium text-[#5f6368] hover:border-[#1a73e8] hover:text-[#1a73e8]"
+                  >
+                    <Users className="h-3 w-3" />+ 2-Person Overlap
+                  </button>
+                )}
+              </div>
+
+              {/* Collapsible Reachability, Custom Themes & Data Controls */}
+              {showTravelControls && (
+                <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-[#f8f9fa] p-3 text-xs">
+                  {/* Origin A Controls */}
+                  <div className="space-y-1.5 rounded-lg border border-red-200/80 bg-white p-2">
+                    <div className="flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setActivePlacementPin("A")}
+                        className="flex items-center gap-1.5 font-semibold text-[#c5221f]"
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#ea4335] text-[10px] font-bold text-white">
+                          A
+                        </span>
+                        <span className="truncate">{originA.label}</span>
+                      </button>
+                      <label className="flex cursor-pointer items-center gap-1 text-[10px] text-[#5f6368]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(originA.reverse)}
+                          onChange={(e) =>
+                            setOriginA({ ...originA, reverse: e.target.checked })
+                          }
+                          className="accent-[#1a73e8]"
+                        />
+                        Inbound
+                      </label>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex rounded-lg bg-slate-100 p-0.5">
+                        {TRAVEL_MODES.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setOriginA({ ...originA, mode: m.id })}
+                            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                              originA.mode === m.id
+                                ? "bg-white text-[#1a73e8] shadow-sm"
+                                : "text-[#5f6368] hover:text-[#202124]"
+                            }`}
+                          >
+                            {m.icon}
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={30}
+                        value={originA.minutes}
+                        onChange={(e) =>
+                          setOriginA({ ...originA, minutes: Number(e.target.value) })
+                        }
+                        className="flex-1 accent-[#ea4335]"
+                      />
+                      <span className="w-8 text-right font-mono font-semibold text-[#202124]">
+                        {originA.minutes}m
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Origin B Controls */}
+                  {originB && (
+                    <div className="space-y-1.5 rounded-lg border border-blue-200/80 bg-white p-2">
+                      <div className="flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => setActivePlacementPin("B")}
+                          className="flex items-center gap-1.5 font-semibold text-[#1967d2]"
+                        >
+                          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#1a73e8] text-[10px] font-bold text-white">
+                            B
+                          </span>
+                          <span className="truncate">{originB.label}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={toggleOriginB}
+                          className="flex items-center gap-0.5 text-[10px] text-[#5f6368] hover:text-red-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Remove
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="flex rounded-lg bg-slate-100 p-0.5">
+                          {TRAVEL_MODES.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setOriginB({ ...originB, mode: m.id })}
+                              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                                originB.mode === m.id
+                                  ? "bg-white text-[#1a73e8] shadow-sm"
+                                  : "text-[#5f6368] hover:text-[#202124]"
+                              }`}
+                            >
+                              {m.icon}
+                              {m.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="range"
+                          min={5}
+                          max={30}
+                          value={originB.minutes}
+                          onChange={(e) =>
+                            setOriginB({ ...originB, minutes: Number(e.target.value) })
+                          }
+                          className="flex-1 accent-[#1a73e8]"
+                        />
+                        <span className="w-8 text-right font-mono font-semibold text-[#202124]">
+                          {originB.minutes}m
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Custom Theme Chips */}
+                  <div>
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#5f6368]">
+                      Custom Ember Themes
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {customThemes.map((t) => (
+                        <span
+                          key={t}
+                          className="flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#202124] ring-1 ring-slate-300"
+                        >
+                          {t}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCustomThemes((prev) => prev.filter((x) => x !== t))
+                            }
+                            className="text-slate-400 hover:text-slate-700"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </span>
+                      ))}
+                      <div className="flex items-center gap-1">
+                        <input
+                          type="text"
+                          value={newThemeDraft}
+                          onChange={(e) => setNewThemeDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              addCustomTheme();
+                            }
+                          }}
+                          placeholder="+ theme"
+                          className="w-24 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-[#202124] focus:border-[#1a73e8] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={addCustomTheme}
+                          className="rounded-full bg-slate-200 p-0.5 text-[#3c4043] hover:bg-slate-300"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Places Source + Vision/Cache Toggles */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px]">
+                    <div className="flex items-center gap-1">
+                      <Layers className="h-3.5 w-3.5 text-[#5f6368]" />
+                      <select
+                        value={dataSource}
+                        onChange={(e) =>
+                          setDataSource(e.target.value as DataSourceMode)
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-[#202124]"
+                      >
+                        <option value="sf-curated">SF Showcase (33)</option>
+                        <option value="osm-live">Live OpenStreetMap</option>
+                        <option value="google-live">Live Google Places</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-[#3c4043]">
+                      <label className="flex cursor-pointer items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={includeVision}
+                          onChange={(e) => setIncludeVision(e.target.checked)}
+                          className="accent-[#1a73e8]"
+                        />
+                        <Eye className="h-3.5 w-3.5 text-orange-600" />
+                        Vision
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-1">
+                        <input
+                          type="checkbox"
+                          checked={useLocalCache}
+                          onChange={(e) => setUseLocalCache(e.target.checked)}
+                          className="accent-emerald-600"
+                        />
+                        <HardDrive className="h-3.5 w-3.5 text-emerald-600" />
+                        Cache
+                      </label>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTravelControls(false);
+                      runSearch();
+                    }}
+                    disabled={isRunning}
+                    className="w-full rounded-full bg-[#1a73e8] py-1.5 text-xs font-semibold text-white transition hover:bg-[#1765cc]"
+                  >
+                    Apply & Search Area
+                  </button>
+                </div>
+              )}
+
+              {/* Live Streaming Progress / Error */}
+              {statusMessage && (
+                <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#e8f0fe] px-3 py-2 text-[11px] font-medium text-[#1967d2]">
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  <span>{statusMessage}</span>
+                </div>
+              )}
+              {errorMsg && (
+                <div className="mt-2.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#c5221f]">
+                  {errorMsg}
+                </div>
+              )}
             </div>
-            <p className="text-[11px] text-slate-400">
-              Network-Aware Isochrones + Multimodal Places Intelligence
-            </p>
-          </div>
+
+            {/* Scrollable Results List */}
+            <div className="flex-1 overflow-y-auto">
+              {/* Stage-3 Ember Decision Brief */}
+              {synthesis && (
+                <div className="border-b border-slate-200 bg-gradient-to-r from-orange-50/90 via-amber-50/50 to-white px-4 py-3">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-700">
+                      <Sparkles className="h-3 w-3" />
+                      Ember Decision Brief
+                    </span>
+                    {runMode === "preview-no-key" && (
+                      <button
+                        type="button"
+                        onClick={() => setShowKeyModal(true)}
+                        className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-200"
+                      >
+                        Preview · Add Key
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-1 text-sm font-semibold text-[#202124]">
+                    {synthesis.headline}
+                  </div>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#3c4043]">
+                    {synthesis.comparisonNote}
+                  </p>
+                  {synthesis.meetupTip && (
+                    <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200">
+                      {synthesis.meetupTip}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Results Header & Theme Filter Chips */}
+              {analyzedPlaces.length > 0 && (
+                <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#202124]">
+                      {visiblePlaces.length} reachable places
+                    </span>
+                    <span className="text-[11px] text-[#5f6368]">
+                      Ranked by Muse Ember
+                    </span>
+                  </div>
+                  <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+                    {["All", ...availableThemes].map((theme) => (
+                      <button
+                        key={theme}
+                        type="button"
+                        onClick={() => setActiveGlobalTheme(theme)}
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                          activeGlobalTheme === theme
+                            ? "bg-[#202124] text-white"
+                            : "border border-slate-300 bg-white text-[#3c4043] hover:bg-slate-100"
+                        }`}
+                      >
+                        {theme}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Place Cards */}
+              <div>
+                {visiblePlaces.map((place) => (
+                  <PlaceCard
+                    key={place.id}
+                    place={place}
+                    isSelected={place.id === selectedPlaceId}
+                    isSaved={savedIds.includes(place.id)}
+                    isTopPick={place.id === synthesis?.topPickId}
+                    originA={originA}
+                    originB={originB}
+                    onSelect={() => handleSelectPlace(place.id)}
+                    onToggleSave={() => toggleSavePlace(place.id)}
+                  />
+                ))}
+              </div>
+
+              {!isRunning && analyzedPlaces.length === 0 && rawPlaces.length === 0 && (
+                <div className="px-6 py-12 text-center text-xs text-[#5f6368]">
+                  <MapPin className="mx-auto mb-2 h-6 w-6 text-slate-400" />
+                  Pick a scenario pill at the top or click anywhere on the map to
+                  explore network-aware places.
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+
+      {/* Top Floating Google Maps Category / Preset Pills Row */}
+      <div
+        className="pointer-events-none absolute right-4 top-3.5 z-20 flex items-center justify-between gap-3 transition-all duration-300"
+        style={{ left: sidebarOpen ? "426px" : "18px" }}
+      >
+        {/* Preset Scenario Pills (Like Google Maps' Restaurants / Coffee / Hotels bar) */}
+        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto py-0.5">
+          {DEMO_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => applyPreset(preset)}
+              className={`gmaps-shadow shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                activePresetId === preset.id
+                  ? "bg-[#1a73e8] text-white"
+                  : "bg-white text-[#202124] hover:bg-slate-50"
+              }`}
+              title={preset.subtitle}
+            >
+              {preset.title}
+            </button>
+          ))}
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {/* Shortlist Toggle */}
+        {/* Top-Right Floating Utility Pills */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowSavedOnly((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+            onClick={() => {
+              setShowSavedOnly((v) => !v);
+              setSidebarOpen(true);
+            }}
+            className={`gmaps-shadow flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
               showSavedOnly
-                ? "border-orange-400/50 bg-orange-500/15 text-orange-200"
-                : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.07]"
+                ? "bg-[#1a73e8] text-white"
+                : "bg-white text-[#202124] hover:bg-slate-50"
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
             <span>Saved ({savedIds.length})</span>
           </button>
 
-          {/* API Key Status / Override Button */}
           <button
             type="button"
-            onClick={() => setShowKeyModal((v) => !v)}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+            onClick={() => setShowKeyModal(true)}
+            className={`gmaps-shadow flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
               hasActiveKey
-                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20"
-                : "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                : "bg-white text-amber-800 ring-1 ring-amber-300 hover:bg-amber-50"
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
-            <span>
-              {hasActiveKey ? "Live Meta API Ready" : "Preview Mode · Add Key"}
+            <span className="hidden lg:inline">
+              {hasActiveKey ? "Live Muse Ember" : "Add Meta API Key"}
             </span>
           </button>
-
-          {/* Mini Budget Chip */}
-          <div className="hidden items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs sm:flex">
-            <span className="text-slate-400">Budget:</span>
-            <span className="font-mono font-semibold text-emerald-300">
-              {formatUsd(
-                budget?.cumulativeSpendUsd ?? config?.cumulativeSpendUsd ?? 0
-              )}
-            </span>
-            <span className="text-slate-500">/ $10.00</span>
-          </div>
         </div>
-      </header>
+      </div>
 
-      {/* Optional Runtime MODEL_API_KEY Modal */}
+      {/* Bottom-Right Floating White $10 Budget Ledger (offset left of MapLibre zoom controls) */}
+      <div className="pointer-events-none absolute bottom-5 right-14 z-20">
+        <BudgetLedger
+          budget={budget}
+          cumulativeFallbackUsd={config?.cumulativeSpendUsd ?? 0}
+          mode={runMode}
+        />
+      </div>
+
+      {/* Runtime MODEL_API_KEY Modal */}
       {showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#101624] p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
+          <div className="gmaps-shadow-lg w-full max-w-md rounded-2xl bg-white p-5 text-[#202124]">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-white">
+              <h2 className="text-sm font-bold">
                 Meta Model API Key (muse-ember-1.0)
               </h2>
               <button
                 type="button"
                 onClick={() => setShowKeyModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                className="rounded-full p-1 text-[#5f6368] hover:bg-slate-100"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5f6368]">
               {config?.hasModelApiKey
-                ? "MODEL_API_KEY is already configured on the server via .env.local. You can optionally override it for this browser session below."
-                : "Paste your Meta Model API key here for this browser session (kept in memory only), or set MODEL_API_KEY in .env.local."}
+                ? "MODEL_API_KEY is loaded from .env.local. You can optionally override it for this browser session below."
+                : "Paste your Meta Model API key here for this browser session (memory only), or paste it into .env.local and restart the dev server."}
             </p>
             <input
               type="password"
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="LLM|... or Meta Model API key"
-              className="mt-3 w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-orange-400 focus:outline-none"
+              placeholder="Paste Meta Model API key..."
+              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#202124] focus:border-[#1a73e8] focus:outline-none"
             />
             <div className="mt-4 flex justify-end gap-2">
               {apiKeyInput && (
                 <button
                   type="button"
                   onClick={() => setApiKeyInput("")}
-                  className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-slate-300 hover:bg-white/5"
+                  className="rounded-full border border-slate-300 px-3.5 py-1.5 text-xs font-medium text-[#3c4043] hover:bg-slate-100"
                 >
                   Clear
                 </button>
@@ -490,7 +989,7 @@ export function EmberReachApp() {
                   setShowKeyModal(false);
                   runSearch();
                 }}
-                className="rounded-xl bg-orange-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-orange-400"
+                className="rounded-full bg-[#1a73e8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1765cc]"
               >
                 Save & Run Live Ember
               </button>
@@ -498,488 +997,6 @@ export function EmberReachApp() {
           </div>
         </div>
       )}
-
-      {/* Main Split Workspace */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Explorer Rail */}
-        <aside className="flex w-[440px] max-w-[48vw] shrink-0 flex-col border-r border-white/10 bg-[#0b0f18]">
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            {/* 1. One-Click Judge Presets */}
-            <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Showcase Scenarios
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Valhalla GeoJSON + Ember
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                {DEMO_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => applyPreset(preset)}
-                    className={`rounded-xl border p-2.5 text-left transition ${
-                      activePresetId === preset.id
-                        ? "border-orange-400/60 bg-orange-500/12 text-white"
-                        : "border-white/8 bg-white/[0.02] text-slate-300 hover:border-white/18 hover:bg-white/[0.05]"
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">{preset.title}</div>
-                    <div className="mt-0.5 truncate text-[10px] text-slate-400">
-                      {preset.subtitle}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 2. Network-Aware Reachability Controls */}
-            <div className="space-y-3 rounded-2xl border border-white/10 bg-[#101624] p-3.5">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-100">
-                  <Compass className="h-3.5 w-3.5 text-orange-400" />
-                  Network-Aware Boundaries
-                </span>
-                <button
-                  type="button"
-                  onClick={toggleOriginB}
-                  className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                    originB
-                      ? "bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-500/30 hover:bg-cyan-500/25"
-                      : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
-                  }`}
-                >
-                  {originB ? (
-                    <>
-                      <Trash2 className="h-3 w-3" />
-                      Remove Pin B
-                    </>
-                  ) : (
-                    <>
-                      <Users className="h-3 w-3" />
-                      + 2-Person Overlap
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {/* Origin A */}
-              <div className="space-y-2 rounded-xl border border-orange-500/25 bg-orange-500/[0.04] p-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setActivePlacementPin("A")}
-                    className={`flex items-center gap-1.5 font-semibold ${
-                      activePlacementPin === "A"
-                        ? "text-orange-300"
-                        : "text-slate-300"
-                    }`}
-                  >
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-orange-400 text-[10px] font-extrabold text-slate-950">
-                      A
-                    </span>
-                    <span className="truncate">{originA.label}</span>
-                  </button>
-                  <label className="flex cursor-pointer items-center gap-1 text-[10px] text-slate-400">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(originA.reverse)}
-                      onChange={(e) =>
-                        setOriginA({ ...originA, reverse: e.target.checked })
-                      }
-                      className="accent-orange-500"
-                    />
-                    Reverse (Inbound)
-                  </label>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="flex rounded-lg bg-black/35 p-0.5">
-                    {TRAVEL_MODES.map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setOriginA({ ...originA, mode: m.id })}
-                        className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                          originA.mode === m.id
-                            ? "bg-orange-500 text-slate-950"
-                            : "text-slate-400 hover:text-white"
-                        }`}
-                      >
-                        {m.icon}
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex flex-1 items-center gap-2">
-                    <input
-                      type="range"
-                      min={5}
-                      max={30}
-                      step={1}
-                      value={originA.minutes}
-                      onChange={(e) =>
-                        setOriginA({
-                          ...originA,
-                          minutes: Number(e.target.value),
-                        })
-                      }
-                      className="w-full accent-orange-500"
-                    />
-                    <span className="w-10 text-right font-mono text-xs font-semibold text-orange-200">
-                      {originA.minutes}m
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Origin B (Optional 2-Person Meetup Overlap) */}
-              {originB && (
-                <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.04] p-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setActivePlacementPin("B")}
-                      className={`flex items-center gap-1.5 font-semibold ${
-                        activePlacementPin === "B"
-                          ? "text-cyan-300"
-                          : "text-slate-300"
-                      }`}
-                    >
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-cyan-400 text-[10px] font-extrabold text-slate-950">
-                        B
-                      </span>
-                      <span className="truncate">{originB.label}</span>
-                    </button>
-                    <span className="text-[10px] text-cyan-300/80">
-                      Click map to move B
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="flex rounded-lg bg-black/35 p-0.5">
-                      {TRAVEL_MODES.map((m) => (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => setOriginB({ ...originB, mode: m.id })}
-                          className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                            originB.mode === m.id
-                              ? "bg-cyan-400 text-slate-950"
-                              : "text-slate-400 hover:text-white"
-                          }`}
-                        >
-                          {m.icon}
-                          {m.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="flex flex-1 items-center gap-2">
-                      <input
-                        type="range"
-                        min={5}
-                        max={30}
-                        step={1}
-                        value={originB.minutes}
-                        onChange={(e) =>
-                          setOriginB({
-                            ...originB,
-                            minutes: Number(e.target.value),
-                          })
-                        }
-                        className="w-full accent-cyan-400"
-                      />
-                      <span className="w-10 text-right font-mono text-xs font-semibold text-cyan-200">
-                        {originB.minutes}m
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Data Source Switcher */}
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
-                <span className="flex items-center gap-1 text-slate-400">
-                  <Layers className="h-3.5 w-3.5" />
-                  Places Data:
-                </span>
-                <div className="flex rounded-lg bg-black/35 p-0.5">
-                  {(
-                    [
-                      { id: "sf-curated", label: "SF Showcase" },
-                      { id: "osm-live", label: "Live OSM" },
-                      { id: "google-live", label: "Google Places" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setDataSource(opt.id)}
-                      className={`rounded-md px-2 py-1 text-[10px] font-medium transition ${
-                        dataSource === opt.id
-                          ? "bg-slate-700 text-white"
-                          : "text-slate-400 hover:text-slate-200"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* 3. Custom Multimodal Vibe Query & Controls */}
-            <div className="space-y-2.5 rounded-2xl border border-white/10 bg-[#101624] p-3.5">
-              <label className="block text-xs font-semibold text-slate-100">
-                What vibe or criteria are you looking for?
-              </label>
-              <textarea
-                rows={2}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="e.g. Quiet sunlit cafe with fast Wi-Fi & outlets for 3 hours of coding..."
-                className="w-full resize-none rounded-xl border border-white/12 bg-black/35 px-3 py-2 text-xs leading-relaxed text-slate-100 placeholder-slate-500 focus:border-orange-400 focus:outline-none"
-              />
-
-              {/* Custom Themes */}
-              <div>
-                <div className="mb-1.5 text-[10px] font-medium text-slate-400">
-                  Custom Theme Chips (Ember tags photos & reviews to these):
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {customThemes.map((t) => (
-                    <span
-                      key={t}
-                      className="flex items-center gap-1 rounded-full bg-orange-500/15 px-2.5 py-0.5 text-[11px] font-medium text-orange-200 ring-1 ring-orange-500/25"
-                    >
-                      {t}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCustomThemes((prev) => prev.filter((x) => x !== t))
-                        }
-                        className="text-orange-300/70 hover:text-white"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={newThemeDraft}
-                      onChange={(e) => setNewThemeDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          addCustomTheme();
-                        }
-                      }}
-                      placeholder="+ custom theme"
-                      className="w-28 rounded-full border border-white/12 bg-black/35 px-2.5 py-0.5 text-[11px] text-slate-200 placeholder-slate-500 focus:border-orange-400 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={addCustomTheme}
-                      className="rounded-full bg-white/10 p-1 text-slate-300 hover:bg-white/20"
-                      aria-label="Add theme"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              {/* Efficiency Toggles */}
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-300">
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={includeVision}
-                    onChange={(e) => setIncludeVision(e.target.checked)}
-                    className="accent-orange-500"
-                  />
-                  <Eye className="h-3.5 w-3.5 text-orange-400" />
-                  <span>512px Vision</span>
-                </label>
-
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={useLocalCache}
-                    onChange={(e) => setUseLocalCache(e.target.checked)}
-                    className="accent-emerald-500"
-                  />
-                  <HardDrive className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Disk Cache ($0 Dev)</span>
-                </label>
-              </div>
-
-              {/* Submit Button */}
-              <button
-                type="button"
-                disabled={isRunning}
-                onClick={() => runSearch()}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-orange-950/40 transition hover:brightness-110 disabled:opacity-60"
-              >
-                {isRunning ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Running Muse Ember Pipeline…</span>
-                  </>
-                ) : (
-                  <>
-                    <Search className="h-4 w-4 stroke-[2.5]" />
-                    <span>Analyze Reachable Places with Muse Ember</span>
-                  </>
-                )}
-              </button>
-
-              {statusMessage && (
-                <div className="flex items-center gap-2 rounded-xl bg-white/[0.04] px-3 py-2 text-[11px] text-orange-200">
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-orange-400" />
-                  <span>{statusMessage}</span>
-                </div>
-              )}
-
-              {errorMsg && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
-                  {errorMsg}
-                </div>
-              )}
-            </div>
-
-            {/* 4. Stage-3 Synthesis Verdict Banner */}
-            {synthesis && (
-              <div className="rounded-2xl border border-orange-500/30 bg-gradient-to-br from-orange-500/12 via-amber-500/[0.06] to-transparent p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-orange-300">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    <span>Ember Decision Brief</span>
-                  </div>
-                  {runMode === "preview-no-key" && (
-                    <button
-                      type="button"
-                      onClick={() => setShowKeyModal(true)}
-                      className="rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30"
-                    >
-                      Preview · Add Key
-                    </button>
-                  )}
-                </div>
-                <h2 className="mt-1 text-sm font-bold text-white">
-                  {synthesis.headline}
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-300">
-                  {synthesis.comparisonNote}
-                </p>
-                {synthesis.meetupTip && (
-                  <div className="mt-2 rounded-lg bg-emerald-500/12 px-2.5 py-1.5 text-[11px] text-emerald-200 ring-1 ring-emerald-500/25">
-                    {synthesis.meetupTip}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* 5. Global Theme Filter Chips + Ranked Place Cards */}
-            {analyzedPlaces.length > 0 && (
-              <div className="space-y-2.5 pb-6">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200">
-                    Reachable Venues ({visiblePlaces.length}/{analyzedPlaces.length})
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    Sorted by Ember match
-                  </span>
-                </div>
-
-                {/* Theme Filter Chips */}
-                <div className="flex flex-wrap gap-1.5">
-                  {["All", ...availableThemes].map((theme) => (
-                    <button
-                      key={theme}
-                      type="button"
-                      onClick={() => setActiveGlobalTheme(theme)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                        activeGlobalTheme === theme
-                          ? "bg-white text-slate-950"
-                          : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
-                      }`}
-                    >
-                      {theme}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Cards */}
-                <div className="space-y-2.5">
-                  {visiblePlaces.map((place) => (
-                    <PlaceCard
-                      key={place.id}
-                      place={place}
-                      isSelected={place.id === selectedPlaceId}
-                      isSaved={savedIds.includes(place.id)}
-                      isTopPick={place.id === synthesis?.topPickId}
-                      originA={originA}
-                      originB={originB}
-                      onSelect={() => setSelectedPlaceId(place.id)}
-                      onToggleSave={() => toggleSavePlace(place.id)}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {!isRunning && analyzedPlaces.length === 0 && rawPlaces.length === 0 && (
-              <div className="rounded-2xl border border-white/8 bg-white/[0.02] p-6 text-center text-xs text-slate-400">
-                <MapPin className="mx-auto mb-2 h-5 w-5 text-slate-500" />
-                Pick a preset or click the map to drop your origin pin and explore
-                network-aware places.
-              </div>
-            )}
-          </div>
-        </aside>
-
-        {/* Right Interactive Map + Floating Overlays */}
-        <main className="relative flex-1 bg-[#070a10]">
-          <MapView
-            originA={originA}
-            originB={originB}
-            isochrone={isochrone}
-            places={analyzedPlaces.length > 0 ? visiblePlaces : rawPlaces}
-            selectedPlaceId={selectedPlaceId}
-            topPickId={synthesis?.topPickId ?? null}
-            activePlacementPin={activePlacementPin}
-            onMapClickPin={handleMapClickPin}
-            onSelectPlace={(id) => setSelectedPlaceId(id)}
-          />
-
-          {/* Floating In-App Place Detail Sheet (Places UI Kit Pro Pattern) */}
-          {selectedPlace && (
-            <div className="pointer-events-none absolute left-4 top-16 z-30">
-              <PlaceDetailDrawer
-                place={selectedPlace}
-                originA={originA}
-                originB={originB}
-                isSaved={savedIds.includes(selectedPlace.id)}
-                onClose={() => setSelectedPlaceId(null)}
-                onToggleSave={() => toggleSavePlace(selectedPlace.id)}
-              />
-            </div>
-          )}
-
-          {/* Floating Live $10 Budget & Cache Telemetry Drawer */}
-          <div className="pointer-events-none absolute bottom-4 right-4 z-20">
-            <BudgetLedger
-              budget={budget}
-              cumulativeFallbackUsd={config?.cumulativeSpendUsd ?? 0}
-              mode={runMode}
-            />
-          </div>
-        </main>
-      </div>
     </div>
   );
 }
