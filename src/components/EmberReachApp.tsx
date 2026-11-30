@@ -15,11 +15,13 @@ import {
   Layers,
   Loader2,
   MapPin,
+  Moon,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Sun,
   Trash2,
   Users,
   X,
@@ -61,6 +63,7 @@ export function EmberReachApp() {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKeyModal, setShowKeyModal] = useState(false);
 
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showTravelControls, setShowTravelControls] = useState(false);
 
@@ -286,14 +289,13 @@ export function EmberReachApp() {
     setIncludeVision(preset.includeVision);
     setSelectedPlaceId(null);
     setSidebarOpen(true);
-    setDataSource("sf-curated");
     runSearch({
       originA: preset.originA,
       originB: preset.originB,
       query: preset.query,
       customThemes: preset.customThemes,
       includeVision: preset.includeVision,
-      dataSource: "sf-curated",
+      dataSource,
     });
   };
 
@@ -390,7 +392,11 @@ export function EmberReachApp() {
     m === "pedestrian" ? "walk" : m === "bicycle" ? "bike" : "drive";
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#f8f4f0]">
+    <div
+      className={`${
+        theme === "dark" ? "dark" : ""
+      } relative h-screen w-screen overflow-hidden bg-[#f8f4f0] dark:bg-[#17181c]`}
+    >
       {/* Full-Bleed Interactive Google-Maps-Style Canvas */}
       <div className="absolute inset-0">
         <MapView
@@ -402,23 +408,25 @@ export function EmberReachApp() {
           topPickId={synthesis?.topPickId ?? null}
           activePlacementPin={activePlacementPin}
           sidebarOpen={sidebarOpen}
+          theme={theme}
+          onThemeChange={setTheme}
           onMapClickPin={handleMapClickPin}
           onSelectPlace={handleSelectPlace}
         />
       </div>
 
-      {/* Left Google Maps White Sheet + Edge Collapse Handle */}
+      {/* Left Google Maps Sheet (Crisp White in Light Mode, Charcoal #202124 in Dark Mode) */}
       <aside
-        className={`gmaps-shadow-lg absolute bottom-0 left-0 top-0 z-30 flex w-[408px] max-w-[92vw] flex-col bg-white transition-transform duration-300 ${
+        className={`gmaps-shadow-lg absolute bottom-0 left-0 top-0 z-30 flex w-[408px] max-w-[92vw] flex-col bg-white transition-transform duration-300 dark:border-r dark:border-[#3c4043] dark:bg-[#202124] ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {/* Edge Collapse Tab (Classic Google Maps) */}
+        {/* Edge Collapse Tab */}
         <button
           type="button"
           onClick={() => setSidebarOpen((v) => !v)}
           aria-label={sidebarOpen ? "Collapse side panel" : "Expand side panel"}
-          className="gmaps-shadow absolute -right-6 top-1/2 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-slate-200 bg-white text-[#5f6368] hover:bg-slate-50 hover:text-[#202124]"
+          className="gmaps-shadow absolute -right-6 top-1/2 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-slate-200 bg-white text-[#5f6368] hover:bg-slate-50 hover:text-[#202124] dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#9aa0a6] dark:hover:bg-[#303134] dark:hover:text-[#e8eaed]"
         >
           {sidebarOpen ? (
             <ChevronLeft className="h-4 w-4" />
@@ -439,17 +447,17 @@ export function EmberReachApp() {
         ) : (
           <>
             {/* Top Search Bar Area (Google Maps Omnibox Style) */}
-            <div className="border-b border-slate-200 px-3.5 pb-3 pt-3.5">
+            <div className="border-b border-slate-200 px-3.5 pb-3 pt-3.5 dark:border-[#3c4043]">
               {/* Brand Micro-Header */}
               <div className="mb-2 flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
                   <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-sm">
                     <Flame className="h-3.5 w-3.5" />
                   </span>
-                  <span className="text-sm font-bold tracking-tight text-[#202124]">
+                  <span className="text-sm font-bold tracking-tight text-[#202124] dark:text-[#e8eaed]">
                     EmberReach
                   </span>
-                  <span className="rounded-full bg-orange-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-700 ring-1 ring-orange-200">
+                  <span className="rounded-full bg-orange-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30">
                     muse-ember-1.0
                   </span>
                 </div>
@@ -458,8 +466,8 @@ export function EmberReachApp() {
                   onClick={() => setShowTravelControls((v) => !v)}
                   className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                     showTravelControls
-                      ? "bg-[#e8f0fe] text-[#1a73e8]"
-                      : "bg-slate-100 text-[#3c4043] hover:bg-slate-200"
+                      ? "bg-[#e8f0fe] text-[#1a73e8] dark:bg-[#8ab4f8]/20 dark:text-[#8ab4f8]"
+                      : "bg-slate-100 text-[#3c4043] hover:bg-slate-200 dark:bg-[#303134] dark:text-[#e8eaed] dark:hover:bg-[#3c4043]"
                   }`}
                 >
                   <SlidersHorizontal className="h-3 w-3" />
@@ -473,21 +481,21 @@ export function EmberReachApp() {
                   e.preventDefault();
                   runSearch();
                 }}
-                className="gmaps-shadow flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-2 focus-within:border-[#1a73e8]"
+                className="gmaps-shadow flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-2 focus-within:border-[#1a73e8] dark:border-[#3c4043] dark:bg-[#303134] dark:focus-within:border-[#8ab4f8]"
               >
-                <Search className="h-4 w-4 shrink-0 text-[#5f6368]" />
+                <Search className="h-4 w-4 shrink-0 text-[#5f6368] dark:text-[#9aa0a6]" />
                 <input
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Describe vibe, Wi-Fi, patio, noise…"
-                  className="min-w-0 flex-1 bg-transparent text-xs text-[#202124] placeholder-[#80868b] focus:outline-none"
+                  className="min-w-0 flex-1 bg-transparent text-xs text-[#202124] placeholder-[#80868b] focus:outline-none dark:text-[#e8eaed] dark:placeholder-[#9aa0a6]"
                 />
                 {query && (
                   <button
                     type="button"
                     onClick={() => setQuery("")}
-                    className="rounded-full p-0.5 text-[#5f6368] hover:bg-slate-100"
+                    className="rounded-full p-0.5 text-[#5f6368] hover:bg-slate-100 dark:text-[#9aa0a6] dark:hover:bg-[#3c4043]"
                     aria-label="Clear search"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -496,7 +504,7 @@ export function EmberReachApp() {
                 <button
                   type="submit"
                   disabled={isRunning}
-                  className="flex shrink-0 items-center gap-1 rounded-full bg-[#1a73e8] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#1765cc] disabled:opacity-60"
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-[#1a73e8] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#1765cc] disabled:opacity-60 dark:bg-[#8ab4f8] dark:text-[#202124] dark:hover:bg-[#aecbfa]"
                 >
                   {isRunning ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -514,7 +522,7 @@ export function EmberReachApp() {
                     setActivePlacementPin("A");
                     setShowTravelControls(true);
                   }}
-                  className="flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-medium text-[#c5221f] hover:bg-red-100"
+                  className="flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-medium text-[#c5221f] hover:bg-red-100 dark:border-[#f28b82]/30 dark:bg-[#f28b82]/15 dark:text-[#f28b82] dark:hover:bg-[#f28b82]/25"
                 >
                   <span className="font-bold">A</span>
                   <span className="max-w-[115px] truncate">{originA.label}</span>
@@ -530,7 +538,7 @@ export function EmberReachApp() {
                       setActivePlacementPin("B");
                       setShowTravelControls(true);
                     }}
-                    className="flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-medium text-[#1967d2] hover:bg-blue-100"
+                    className="flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-medium text-[#1967d2] hover:bg-blue-100 dark:border-[#8ab4f8]/30 dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8] dark:hover:bg-[#8ab4f8]/25"
                   >
                     <span className="font-bold">B</span>
                     <span className="max-w-[95px] truncate">{originB.label}</span>
@@ -540,7 +548,7 @@ export function EmberReachApp() {
                   <button
                     type="button"
                     onClick={toggleOriginB}
-                    className="flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-0.5 font-medium text-[#5f6368] hover:border-[#1a73e8] hover:text-[#1a73e8]"
+                    className="flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-0.5 font-medium text-[#5f6368] hover:border-[#1a73e8] hover:text-[#1a73e8] dark:border-[#5f6368] dark:text-[#9aa0a6] dark:hover:border-[#8ab4f8] dark:hover:text-[#8ab4f8]"
                   >
                     <Users className="h-3 w-3" />+ 2-Person Overlap
                   </button>
@@ -549,21 +557,21 @@ export function EmberReachApp() {
 
               {/* Collapsible Reachability, Custom Themes & Data Controls */}
               {showTravelControls && (
-                <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-[#f8f9fa] p-3 text-xs">
+                <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-[#f8f9fa] p-3 text-xs dark:border-[#3c4043] dark:bg-[#17181b]">
                   {/* Origin A Controls */}
-                  <div className="space-y-1.5 rounded-lg border border-red-200/80 bg-white p-2">
+                  <div className="space-y-1.5 rounded-lg border border-red-200/80 bg-white p-2 dark:border-[#f28b82]/30 dark:bg-[#28292c]">
                     <div className="flex items-center justify-between">
                       <button
                         type="button"
                         onClick={() => setActivePlacementPin("A")}
-                        className="flex items-center gap-1.5 font-semibold text-[#c5221f]"
+                        className="flex items-center gap-1.5 font-semibold text-[#c5221f] dark:text-[#f28b82]"
                       >
                         <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#ea4335] text-[10px] font-bold text-white">
                           A
                         </span>
                         <span className="truncate">{originA.label}</span>
                       </button>
-                      <label className="flex cursor-pointer items-center gap-1 text-[10px] text-[#5f6368]">
+                      <label className="flex cursor-pointer items-center gap-1 text-[10px] text-[#5f6368] dark:text-[#9aa0a6]">
                         <input
                           type="checkbox"
                           checked={Boolean(originA.reverse)}
@@ -576,7 +584,7 @@ export function EmberReachApp() {
                       </label>
                     </div>
                     <div className="flex items-center gap-2">
-                      <div className="flex rounded-lg bg-slate-100 p-0.5">
+                      <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-[#17181b]">
                         {TRAVEL_MODES.map((m) => (
                           <button
                             key={m.id}
@@ -584,8 +592,8 @@ export function EmberReachApp() {
                             onClick={() => setOriginA({ ...originA, mode: m.id })}
                             className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
                               originA.mode === m.id
-                                ? "bg-white text-[#1a73e8] shadow-sm"
-                                : "text-[#5f6368] hover:text-[#202124]"
+                                ? "bg-white text-[#1a73e8] shadow-sm dark:bg-[#35363a] dark:text-[#8ab4f8]"
+                                : "text-[#5f6368] hover:text-[#202124] dark:text-[#9aa0a6] dark:hover:text-[#e8eaed]"
                             }`}
                           >
                             {m.icon}
@@ -603,7 +611,7 @@ export function EmberReachApp() {
                         }
                         className="flex-1 accent-[#ea4335]"
                       />
-                      <span className="w-8 text-right font-mono font-semibold text-[#202124]">
+                      <span className="w-8 text-right font-mono font-semibold text-[#202124] dark:text-[#e8eaed]">
                         {originA.minutes}m
                       </span>
                     </div>
@@ -611,12 +619,12 @@ export function EmberReachApp() {
 
                   {/* Origin B Controls */}
                   {originB && (
-                    <div className="space-y-1.5 rounded-lg border border-blue-200/80 bg-white p-2">
+                    <div className="space-y-1.5 rounded-lg border border-blue-200/80 bg-white p-2 dark:border-[#8ab4f8]/30 dark:bg-[#28292c]">
                       <div className="flex items-center justify-between">
                         <button
                           type="button"
                           onClick={() => setActivePlacementPin("B")}
-                          className="flex items-center gap-1.5 font-semibold text-[#1967d2]"
+                          className="flex items-center gap-1.5 font-semibold text-[#1967d2] dark:text-[#8ab4f8]"
                         >
                           <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#1a73e8] text-[10px] font-bold text-white">
                             B
@@ -626,14 +634,14 @@ export function EmberReachApp() {
                         <button
                           type="button"
                           onClick={toggleOriginB}
-                          className="flex items-center gap-0.5 text-[10px] text-[#5f6368] hover:text-red-600"
+                          className="flex items-center gap-0.5 text-[10px] text-[#5f6368] hover:text-red-500 dark:text-[#9aa0a6]"
                         >
                           <Trash2 className="h-3 w-3" />
                           Remove
                         </button>
                       </div>
                       <div className="flex items-center gap-2">
-                        <div className="flex rounded-lg bg-slate-100 p-0.5">
+                        <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-[#17181b]">
                           {TRAVEL_MODES.map((m) => (
                             <button
                               key={m.id}
@@ -641,8 +649,8 @@ export function EmberReachApp() {
                               onClick={() => setOriginB({ ...originB, mode: m.id })}
                               className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
                                 originB.mode === m.id
-                                  ? "bg-white text-[#1a73e8] shadow-sm"
-                                  : "text-[#5f6368] hover:text-[#202124]"
+                                  ? "bg-white text-[#1a73e8] shadow-sm dark:bg-[#35363a] dark:text-[#8ab4f8]"
+                                  : "text-[#5f6368] hover:text-[#202124] dark:text-[#9aa0a6] dark:hover:text-[#e8eaed]"
                               }`}
                             >
                               {m.icon}
@@ -660,7 +668,7 @@ export function EmberReachApp() {
                           }
                           className="flex-1 accent-[#1a73e8]"
                         />
-                        <span className="w-8 text-right font-mono font-semibold text-[#202124]">
+                        <span className="w-8 text-right font-mono font-semibold text-[#202124] dark:text-[#e8eaed]">
                           {originB.minutes}m
                         </span>
                       </div>
@@ -669,14 +677,14 @@ export function EmberReachApp() {
 
                   {/* Custom Theme Chips */}
                   <div>
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#5f6368]">
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6]">
                       Custom Ember Themes
                     </div>
                     <div className="flex flex-wrap items-center gap-1">
                       {customThemes.map((t) => (
                         <span
                           key={t}
-                          className="flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#202124] ring-1 ring-slate-300"
+                          className="flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#202124] ring-1 ring-slate-300 dark:bg-[#28292c] dark:text-[#e8eaed] dark:ring-[#4a4d51]"
                         >
                           {t}
                           <button
@@ -684,7 +692,7 @@ export function EmberReachApp() {
                             onClick={() =>
                               setCustomThemes((prev) => prev.filter((x) => x !== t))
                             }
-                            className="text-slate-400 hover:text-slate-700"
+                            className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -702,12 +710,12 @@ export function EmberReachApp() {
                             }
                           }}
                           placeholder="+ theme"
-                          className="w-24 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-[#202124] focus:border-[#1a73e8] focus:outline-none"
+                          className="w-24 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-[#202124] focus:border-[#1a73e8] focus:outline-none dark:border-[#5f6368] dark:bg-[#28292c] dark:text-[#e8eaed] dark:focus:border-[#8ab4f8]"
                         />
                         <button
                           type="button"
                           onClick={addCustomTheme}
-                          className="rounded-full bg-slate-200 p-0.5 text-[#3c4043] hover:bg-slate-300"
+                          className="rounded-full bg-slate-200 p-0.5 text-[#3c4043] hover:bg-slate-300 dark:bg-[#35363a] dark:text-[#e8eaed] dark:hover:bg-[#4a4d51]"
                         >
                           <Plus className="h-3 w-3" />
                         </button>
@@ -716,23 +724,25 @@ export function EmberReachApp() {
                   </div>
 
                   {/* Places Source + Vision/Cache Toggles */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px] dark:border-[#3c4043]">
                     <div className="flex items-center gap-1">
-                      <Layers className="h-3.5 w-3.5 text-[#5f6368]" />
+                      <Layers className="h-3.5 w-3.5 text-[#5f6368] dark:text-[#9aa0a6]" />
                       <select
                         value={dataSource}
                         onChange={(e) =>
                           setDataSource(e.target.value as DataSourceMode)
                         }
-                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-[#202124]"
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-[#202124] dark:border-[#5f6368] dark:bg-[#28292c] dark:text-[#e8eaed]"
                       >
                         <option value="sf-curated">SF Showcase (33)</option>
+                        <option value="google-live">
+                          Live Google Places {config?.hasGooglePlacesKey ? "✓" : ""}
+                        </option>
                         <option value="osm-live">Live OpenStreetMap</option>
-                        <option value="google-live">Live Google Places</option>
                       </select>
                     </div>
 
-                    <div className="flex items-center gap-3 text-[#3c4043]">
+                    <div className="flex items-center gap-3 text-[#3c4043] dark:text-[#bdc1c6]">
                       <label className="flex cursor-pointer items-center gap-1">
                         <input
                           type="checkbox"
@@ -740,7 +750,7 @@ export function EmberReachApp() {
                           onChange={(e) => setIncludeVision(e.target.checked)}
                           className="accent-[#1a73e8]"
                         />
-                        <Eye className="h-3.5 w-3.5 text-orange-600" />
+                        <Eye className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
                         Vision
                       </label>
                       <label className="flex cursor-pointer items-center gap-1">
@@ -750,7 +760,7 @@ export function EmberReachApp() {
                           onChange={(e) => setUseLocalCache(e.target.checked)}
                           className="accent-emerald-600"
                         />
-                        <HardDrive className="h-3.5 w-3.5 text-emerald-600" />
+                        <HardDrive className="h-3.5 w-3.5 text-emerald-600 dark:text-[#81c995]" />
                         Cache
                       </label>
                     </div>
@@ -763,7 +773,7 @@ export function EmberReachApp() {
                       runSearch();
                     }}
                     disabled={isRunning}
-                    className="w-full rounded-full bg-[#1a73e8] py-1.5 text-xs font-semibold text-white transition hover:bg-[#1765cc]"
+                    className="w-full rounded-full bg-[#1a73e8] py-1.5 text-xs font-semibold text-white transition hover:bg-[#1765cc] dark:bg-[#8ab4f8] dark:text-[#202124] dark:hover:bg-[#aecbfa]"
                   >
                     Apply & Search Area
                   </button>
@@ -772,13 +782,13 @@ export function EmberReachApp() {
 
               {/* Live Streaming Progress / Error */}
               {statusMessage && (
-                <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#e8f0fe] px-3 py-2 text-[11px] font-medium text-[#1967d2]">
+                <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#e8f0fe] px-3 py-2 text-[11px] font-medium text-[#1967d2] dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]">
                   <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
                   <span>{statusMessage}</span>
                 </div>
               )}
               {errorMsg && (
-                <div className="mt-2.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#c5221f]">
+                <div className="mt-2.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#c5221f] dark:border-[#f28b82]/30 dark:bg-[#f28b82]/15 dark:text-[#f28b82]">
                   {errorMsg}
                 </div>
               )}
@@ -788,9 +798,9 @@ export function EmberReachApp() {
             <div className="flex-1 overflow-y-auto">
               {/* Stage-3 Ember Decision Brief */}
               {synthesis && (
-                <div className="border-b border-slate-200 bg-gradient-to-r from-orange-50/90 via-amber-50/50 to-white px-4 py-3">
+                <div className="border-b border-slate-200 bg-gradient-to-r from-orange-50/90 via-amber-50/50 to-white px-4 py-3 dark:border-[#3c4043] dark:from-orange-500/12 dark:via-amber-500/6 dark:to-[#202124]">
                   <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-700">
+                    <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-300">
                       <Sparkles className="h-3 w-3" />
                       Ember Decision Brief
                     </span>
@@ -798,20 +808,20 @@ export function EmberReachApp() {
                       <button
                         type="button"
                         onClick={() => setShowKeyModal(true)}
-                        className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-200"
+                        className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-300"
                       >
                         Preview · Add Key
                       </button>
                     )}
                   </div>
-                  <div className="mt-1 text-sm font-semibold text-[#202124]">
+                  <div className="mt-1 text-sm font-semibold text-[#202124] dark:text-[#e8eaed]">
                     {synthesis.headline}
                   </div>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[#3c4043]">
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#3c4043] dark:text-[#bdc1c6]">
                     {synthesis.comparisonNote}
                   </p>
                   {synthesis.meetupTip && (
-                    <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200">
+                    <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-500/15 dark:text-[#81c995] dark:ring-emerald-500/30">
                       {synthesis.meetupTip}
                     </div>
                   )}
@@ -820,28 +830,28 @@ export function EmberReachApp() {
 
               {/* Results Header & Theme Filter Chips */}
               {analyzedPlaces.length > 0 && (
-                <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm">
+                <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm dark:border-[#3c4043] dark:bg-[#202124]/95">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#202124]">
+                    <span className="font-semibold text-[#202124] dark:text-[#e8eaed]">
                       {visiblePlaces.length} reachable places
                     </span>
-                    <span className="text-[11px] text-[#5f6368]">
+                    <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
                       Ranked by Muse Ember
                     </span>
                   </div>
                   <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
-                    {["All", ...availableThemes].map((theme) => (
+                    {["All", ...availableThemes].map((themeChip) => (
                       <button
-                        key={theme}
+                        key={themeChip}
                         type="button"
-                        onClick={() => setActiveGlobalTheme(theme)}
+                        onClick={() => setActiveGlobalTheme(themeChip)}
                         className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                          activeGlobalTheme === theme
-                            ? "bg-[#202124] text-white"
-                            : "border border-slate-300 bg-white text-[#3c4043] hover:bg-slate-100"
+                          activeGlobalTheme === themeChip
+                            ? "bg-[#202124] text-white dark:bg-[#e8eaed] dark:text-[#202124]"
+                            : "border border-slate-300 bg-white text-[#3c4043] hover:bg-slate-100 dark:border-[#5f6368] dark:bg-[#28292c] dark:text-[#e8eaed] dark:hover:bg-[#35363a]"
                         }`}
                       >
-                        {theme}
+                        {themeChip}
                       </button>
                     ))}
                   </div>
@@ -866,7 +876,7 @@ export function EmberReachApp() {
               </div>
 
               {!isRunning && analyzedPlaces.length === 0 && rawPlaces.length === 0 && (
-                <div className="px-6 py-12 text-center text-xs text-[#5f6368]">
+                <div className="px-6 py-12 text-center text-xs text-[#5f6368] dark:text-[#9aa0a6]">
                   <MapPin className="mx-auto mb-2 h-6 w-6 text-slate-400" />
                   Pick a scenario pill at the top or click anywhere on the map to
                   explore network-aware places.
@@ -882,7 +892,7 @@ export function EmberReachApp() {
         className="pointer-events-none absolute right-4 top-3.5 z-20 flex items-center justify-between gap-3 transition-all duration-300"
         style={{ left: sidebarOpen ? "426px" : "18px" }}
       >
-        {/* Preset Scenario Pills (Like Google Maps' Restaurants / Coffee / Hotels bar) */}
+        {/* Preset Scenario Pills */}
         <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto py-0.5">
           {DEMO_PRESETS.map((preset) => (
             <button
@@ -891,8 +901,8 @@ export function EmberReachApp() {
               onClick={() => applyPreset(preset)}
               className={`gmaps-shadow shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
                 activePresetId === preset.id
-                  ? "bg-[#1a73e8] text-white"
-                  : "bg-white text-[#202124] hover:bg-slate-50"
+                  ? "bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124]"
+                  : "bg-white text-[#202124] hover:bg-slate-50 dark:border dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
               }`}
               title={preset.subtitle}
             >
@@ -903,6 +913,26 @@ export function EmberReachApp() {
 
         {/* Top-Right Floating Utility Pills */}
         <div className="pointer-events-auto flex shrink-0 items-center gap-2">
+          {/* Synchronized Light / Dark Google Maps Mode Toggle */}
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+            className="gmaps-shadow flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-medium text-[#202124] transition hover:bg-slate-50 dark:border dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
+            title="Switch between Google Maps Light and Dark mode"
+          >
+            {theme === "light" ? (
+              <>
+                <Moon className="h-3.5 w-3.5 text-[#5f6368]" />
+                <span className="hidden md:inline">Dark</span>
+              </>
+            ) : (
+              <>
+                <Sun className="h-3.5 w-3.5 text-[#fdd663]" />
+                <span className="hidden md:inline">Light</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -911,8 +941,8 @@ export function EmberReachApp() {
             }}
             className={`gmaps-shadow flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
               showSavedOnly
-                ? "bg-[#1a73e8] text-white"
-                : "bg-white text-[#202124] hover:bg-slate-50"
+                ? "bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124]"
+                : "bg-white text-[#202124] hover:bg-slate-50 dark:border dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
             }`}
           >
             <Bookmark className="h-3.5 w-3.5" />
@@ -924,8 +954,8 @@ export function EmberReachApp() {
             onClick={() => setShowKeyModal(true)}
             className={`gmaps-shadow flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
               hasActiveKey
-                ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                : "bg-white text-amber-800 ring-1 ring-amber-300 hover:bg-amber-50"
+                ? "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-[#81c995] dark:text-[#202124] dark:hover:bg-[#a8dab5]"
+                : "bg-white text-amber-800 ring-1 ring-amber-300 hover:bg-amber-50 dark:bg-[#202124] dark:text-[#fdd663] dark:ring-amber-500/40"
             }`}
           >
             <KeyRound className="h-3.5 w-3.5" />
@@ -936,7 +966,7 @@ export function EmberReachApp() {
         </div>
       </div>
 
-      {/* Bottom-Right Floating White $10 Budget Ledger (offset left of MapLibre zoom controls) */}
+      {/* Bottom-Right Floating $10 Budget Ledger */}
       <div className="pointer-events-none absolute bottom-5 right-14 z-20">
         <BudgetLedger
           budget={budget}
@@ -947,8 +977,8 @@ export function EmberReachApp() {
 
       {/* Runtime MODEL_API_KEY Modal */}
       {showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
-          <div className="gmaps-shadow-lg w-full max-w-md rounded-2xl bg-white p-5 text-[#202124]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="gmaps-shadow-lg w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-[#202124] dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed]">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold">
                 Meta Model API Key (muse-ember-1.0)
@@ -956,12 +986,12 @@ export function EmberReachApp() {
               <button
                 type="button"
                 onClick={() => setShowKeyModal(false)}
-                className="rounded-full p-1 text-[#5f6368] hover:bg-slate-100"
+                className="rounded-full p-1 text-[#5f6368] hover:bg-slate-100 dark:text-[#9aa0a6] dark:hover:bg-[#303134]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#5f6368]">
+            <p className="mt-1.5 text-xs leading-relaxed text-[#5f6368] dark:text-[#9aa0a6]">
               {config?.hasModelApiKey
                 ? "MODEL_API_KEY is loaded from .env.local. You can optionally override it for this browser session below."
                 : "Paste your Meta Model API key here for this browser session (memory only), or paste it into .env.local and restart the dev server."}
@@ -971,14 +1001,14 @@ export function EmberReachApp() {
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
               placeholder="Paste Meta Model API key..."
-              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#202124] focus:border-[#1a73e8] focus:outline-none"
+              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#202124] focus:border-[#1a73e8] focus:outline-none dark:border-[#5f6368] dark:bg-[#303134] dark:text-[#e8eaed] dark:focus:border-[#8ab4f8]"
             />
             <div className="mt-4 flex justify-end gap-2">
               {apiKeyInput && (
                 <button
                   type="button"
                   onClick={() => setApiKeyInput("")}
-                  className="rounded-full border border-slate-300 px-3.5 py-1.5 text-xs font-medium text-[#3c4043] hover:bg-slate-100"
+                  className="rounded-full border border-slate-300 px-3.5 py-1.5 text-xs font-medium text-[#3c4043] hover:bg-slate-100 dark:border-[#5f6368] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
                 >
                   Clear
                 </button>
@@ -989,7 +1019,7 @@ export function EmberReachApp() {
                   setShowKeyModal(false);
                   runSearch();
                 }}
-                className="rounded-full bg-[#1a73e8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1765cc]"
+                className="rounded-full bg-[#1a73e8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1765cc] dark:bg-[#8ab4f8] dark:text-[#202124] dark:hover:bg-[#aecbfa]"
               >
                 Save & Run Live Ember
               </button>

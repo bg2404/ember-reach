@@ -42,9 +42,21 @@ export interface EmberJsonCallOptions {
 
 export async function fetchImageAsDataUrl(url: string): Promise<string | null> {
   try {
+    let targetUrl = url;
+    if (url.startsWith("/api/place-photo?name=")) {
+      const googleKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
+      if (!googleKey) return null;
+      const photoName = decodeURIComponent(
+        url.slice("/api/place-photo?name=".length)
+      );
+      targetUrl = `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=512&key=${encodeURIComponent(
+        googleKey
+      )}`;
+    }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4000);
-    const res = await fetch(url, {
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(targetUrl, {
+      redirect: "follow",
       signal: controller.signal,
       headers: { "User-Agent": "EmberReach-Hackathon/1.0" },
     });

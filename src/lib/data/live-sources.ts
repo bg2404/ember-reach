@@ -204,9 +204,7 @@ export async function fetchGooglePlacesInBbox(
 
     const photos = (gp.photos ?? []).slice(0, 3).map((ph, idx) => ({
       id: `gp-ph-${gp.id}-${idx}`,
-      url: `https://places.googleapis.com/v1/${ph.name}/media?maxWidthPx=512&key=${encodeURIComponent(
-        apiKey
-      )}`,
+      url: `/api/place-photo?name=${encodeURIComponent(ph.name)}`,
       captionHint: `${gp.displayName?.text ?? "Venue"} photo ${idx + 1}`,
     }));
 
