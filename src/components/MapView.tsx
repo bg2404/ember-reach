@@ -182,7 +182,7 @@ function MapLibreFallbackView({
 
   const syncIsochroneData = useCallback(
     (map: maplibregl.Map, iso: IsochroneResponse | null, shouldFit: boolean) => {
-      if (!styleReadyRef.current || !map.isStyleLoaded()) return;
+      if (!styleReadyRef.current) return;
       ensureIsochroneLayers(map, mapStyleRef.current === "google-dark");
 
       const srcA = map.getSource("iso-a") as maplibregl.GeoJSONSource | undefined;
@@ -272,7 +272,7 @@ function MapLibreFallbackView({
     map.on("style.load", () => {
       styleReadyRef.current = true;
       ensureIsochroneLayers(map, mapStyleRef.current === "google-dark");
-      syncIsochroneData(map, isochroneRef.current, false);
+      syncIsochroneData(map, isochroneRef.current, true);
     });
 
     map.on("click", (e) => {
@@ -323,7 +323,7 @@ function MapLibreFallbackView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (styleReadyRef.current && map.isStyleLoaded()) {
+    if (styleReadyRef.current) {
       syncIsochroneData(map, isochrone, true);
     }
   }, [isochrone, syncIsochroneData]);

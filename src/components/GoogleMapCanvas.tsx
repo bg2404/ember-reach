@@ -8,13 +8,13 @@ import type {
   OriginPin,
   Place,
 } from "@/lib/types";
-import { GOOGLE_MAPS_DARK_STYLES } from "@/lib/maps/google-dark-style";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare global {
   interface Window {
     google?: any;
     gm_authFailure?: () => void;
+    __emberGmapsReady?: () => void;
   }
 }
 
@@ -39,31 +39,39 @@ let googleScriptPromise: Promise<void> | null = null;
 
 function loadGoogleMapsScript(apiKey: string): Promise<void> {
   if (typeof window === "undefined") return Promise.reject();
-  if (window.google?.maps?.Map) return Promise.resolve();
+  if (window.google?.maps?.importLibrary || window.google?.maps?.Map) {
+    return Promise.resolve();
+  }
   if (googleScriptPromise) return googleScriptPromise;
 
   googleScriptPromise = new Promise<void>((resolve, reject) => {
+    window.__emberGmapsReady = () => {
+      if (window.google?.maps?.importLibrary || window.google?.maps?.Map) {
+        resolve();
+      } else {
+        reject(new Error("Google Maps loaded without maps namespace"));
+      }
+    };
+
     const existing = document.querySelector<HTMLScriptElement>(
       'script[data-ember-gmaps="true"]'
     );
     if (existing) {
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("Failed to load Google Maps")));
+      if (window.google?.maps?.importLibrary || window.google?.maps?.Map) {
+        resolve();
+      }
       return;
     }
 
     const script = document.createElement("script");
     script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(
       apiKey
-    )}&v=weekly`;
+    )}&v=weekly&loading=async&callback=__emberGmapsReady`;
     script.async = true;
     script.defer = true;
     script.dataset.emberGmaps = "true";
-    script.onload = () => {
-      if (window.google?.maps?.Map) resolve();
-      else reject(new Error("Google Maps namespace missing"));
-    };
-    script.onerror = () => reject(new Error("Failed to load Google Maps JS API"));
+    script.onerror = () =>
+      reject(new Error("Failed to load Google Maps JS API"));
     document.head.appendChild(script);
   });
 
@@ -122,6 +130,12 @@ function createHtmlOverlay(
   return ov;
 }
 
+/**
+ * Native Google Maps JavaScript API canvas using Google's official modern
+ * ColorScheme.LIGHT and ColorScheme.DARK (re-instantiating the map instance
+ * seamlessly on theme switch while preserving viewport center & zoom, as
+ * required by Google Maps JS API since colorScheme is init-only).
+ */
 export function GoogleMapCanvas({
   apiKey,
   originA,
@@ -142,16 +156,21 @@ export function GoogleMapCanvas({
   const mapRef = useRef<any>(null);
   const overlaysRef = useRef<any[]>([]);
   const dataLayersRef = useRef<any[]>([]);
+  const viewportRef = useRef<{ lat: number; lng: number; zoom: number }>({
+    lat: originA.lat,
+    lng: originA.lng,
+    zoom: 14,
+  });
   const clickCbRef = useRef(onMapClickPin);
   clickCbRef.current = onMapClickPin;
   const sidebarOpenRef = useRef(sidebarOpen);
   sidebarOpenRef.current = sidebarOpen;
 
-  const [ready, setReady] = useState(false);
+  const [mapVersion, setMapVersion] = useState(0);
   const [mapType, setMapType] = useState<"roadmap" | "hybrid">("roadmap");
   const [showLayerMenu, setShowLayerMenu] = useState(false);
 
-  // Load Google Maps JS API & initialize map
+  // Initialize (or cleanly re-initialize on theme change for native ColorScheme.LIGHT / DARK)
   useEffect(() => {
     let cancelled = false;
 
@@ -159,23 +178,60 @@ export function GoogleMapCanvas({
       if (!cancelled) onAuthError();
     };
 
+    // Preserve current camera before tearing down previous instance
+    if (mapRef.current) {
+      const c = mapRef.current.getCenter?.();
+      const z = mapRef.current.getZoom?.();
+      if (c && typeof z === "number") {
+        viewportRef.current = { lat: c.lat(), lng: c.lng(), zoom: z };
+      }
+      overlaysRef.current.forEach((ov) => ov.setMap(null));
+      overlaysRef.current = [];
+      dataLayersRef.current.forEach((dl) => dl.setMap(null));
+      dataLayersRef.current = [];
+      mapRef.current = null;
+    }
+
     loadGoogleMapsScript(apiKey)
-      .then(() => {
-        if (cancelled || !containerRef.current || mapRef.current) return;
-        const maps = window.google.maps;
-        const map = new maps.Map(containerRef.current, {
-          center: { lat: originA.lat, lng: originA.lng },
-          zoom: 14,
-          mapTypeId: "roadmap",
-          styles: theme === "dark" ? GOOGLE_MAPS_DARK_STYLES : [],
+      .then(async () => {
+        if (cancelled || !containerRef.current) return;
+        let GoogleMap = window.google.maps.Map;
+        let colorSchemeValue: string = theme === "dark" ? "DARK" : "LIGHT";
+
+        if (typeof window.google.maps.importLibrary === "function") {
+          const [coreLib, mapsLib] = await Promise.all([
+            window.google.maps.importLibrary("core"),
+            window.google.maps.importLibrary("maps"),
+          ]);
+          if (mapsLib?.Map) GoogleMap = mapsLib.Map;
+          if (coreLib?.ColorScheme) {
+            colorSchemeValue =
+              theme === "dark"
+                ? coreLib.ColorScheme.DARK
+                : coreLib.ColorScheme.LIGHT;
+          }
+        }
+        if (cancelled || !containerRef.current) return;
+
+        // Clear any leftover DOM before mounting fresh map with new colorScheme
+        containerRef.current.innerHTML = "";
+
+        const map = new GoogleMap(containerRef.current, {
+          center: {
+            lat: viewportRef.current.lat,
+            lng: viewportRef.current.lng,
+          },
+          zoom: viewportRef.current.zoom,
+          mapTypeId: mapType,
+          colorScheme: colorSchemeValue,
           disableDefaultUI: true,
           zoomControl: true,
           zoomControlOptions: {
-            position: maps.ControlPosition.RIGHT_BOTTOM,
+            position: window.google.maps.ControlPosition.RIGHT_BOTTOM,
           },
           streetViewControl: true,
           streetViewControlOptions: {
-            position: maps.ControlPosition.RIGHT_BOTTOM,
+            position: window.google.maps.ControlPosition.RIGHT_BOTTOM,
           },
           clickableIcons: false,
           gestureHandling: "greedy",
@@ -189,8 +245,16 @@ export function GoogleMapCanvas({
           );
         });
 
+        map.addListener("idle", () => {
+          const c = map.getCenter?.();
+          const z = map.getZoom?.();
+          if (c && typeof z === "number") {
+            viewportRef.current = { lat: c.lat(), lng: c.lng(), zoom: z };
+          }
+        });
+
         mapRef.current = map;
-        setReady(true);
+        setMapVersion((v) => v + 1);
       })
       .catch(() => {
         if (!cancelled) onAuthError();
@@ -200,27 +264,19 @@ export function GoogleMapCanvas({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKey]);
+  }, [apiKey, theme]);
 
-  // Instant Light <-> Dark Google Maps styling + Satellite toggle
+  // Dynamic roadmap <-> satellite switch without recreating map
   useEffect(() => {
     const map = mapRef.current;
-    if (!ready || !map) return;
-    map.setOptions({
-      mapTypeId: mapType,
-      styles:
-        mapType === "roadmap"
-          ? theme === "dark"
-            ? GOOGLE_MAPS_DARK_STYLES
-            : []
-          : [],
-    });
-  }, [ready, theme, mapType]);
+    if (!map) return;
+    map.setMapTypeId(mapType);
+  }, [mapType, mapVersion]);
 
   // Render Valhalla GeoJSON isochrones onto Google Maps Data layers
   useEffect(() => {
     const map = mapRef.current;
-    if (!ready || !map || !window.google?.maps) return;
+    if (!mapVersion || !map || !window.google?.maps) return;
     const maps = window.google.maps;
 
     dataLayersRef.current.forEach((dl) => dl.setMap(null));
@@ -290,12 +346,12 @@ export function GoogleMapCanvas({
         });
       }
     }
-  }, [ready, isochrone, theme, mapType]);
+  }, [mapVersion, isochrone, theme, mapType]);
 
   // Render Origin A, Origin B & Venue Markers via OverlayView
   useEffect(() => {
     const map = mapRef.current;
-    if (!ready || !map || !window.google?.maps) return;
+    if (!mapVersion || !map || !window.google?.maps) return;
     const maps = window.google.maps;
 
     overlaysRef.current.forEach((ov) => ov.setMap(null));
@@ -384,17 +440,17 @@ export function GoogleMapCanvas({
         createHtmlOverlay(maps, map, place.lat, place.lng, el, "left")
       );
     }
-  }, [ready, originA, originB, places, selectedPlaceId, topPickId, theme, mapType, onSelectPlace]);
+  }, [mapVersion, originA, originB, places, selectedPlaceId, topPickId, theme, mapType, onSelectPlace]);
 
   // Smooth pan to selected venue
   useEffect(() => {
     const map = mapRef.current;
-    if (!ready || !map || !selectedPlaceId) return;
+    if (!mapVersion || !map || !selectedPlaceId) return;
     const found = places.find((p) => p.id === selectedPlaceId);
     if (found) {
       map.panTo({ lat: found.lat, lng: found.lng });
     }
-  }, [ready, selectedPlaceId, places]);
+  }, [mapVersion, selectedPlaceId, places]);
 
   return (
     <div className="relative h-full w-full">
@@ -421,7 +477,7 @@ export function GoogleMapCanvas({
                     : "text-[#3c4043] hover:bg-slate-100 dark:text-[#bdc1c6] dark:hover:bg-[#303134]"
                 }`}
               >
-                <span className="mb-1 h-6 w-9 rounded border border-emerald-300 bg-[#e6f4ea]" />
+                <span className="mb-1 h-6 w-9 rounded border border-blue-300 bg-[#ceead6]" />
                 Default
               </button>
               <button
@@ -437,7 +493,7 @@ export function GoogleMapCanvas({
                     : "text-[#3c4043] hover:bg-slate-100 dark:text-[#bdc1c6] dark:hover:bg-[#303134]"
                 }`}
               >
-                <span className="mb-1 h-6 w-9 rounded border border-slate-600 bg-[#242f3e]" />
+                <span className="mb-1 h-6 w-9 rounded border border-slate-600 bg-[#202124]" />
                 Dark
               </button>
               <button
@@ -469,8 +525,10 @@ export function GoogleMapCanvas({
           </button>
         </div>
 
-        {/* Click-to-Move-Pin + Polygon Legend */}
         <div className="gmaps-shadow hidden items-center gap-3 rounded-xl border border-slate-200/80 bg-white/95 px-3 py-2 text-[11px] text-[#3c4043] backdrop-blur-md dark:border-[#3c4043] dark:bg-[#202124]/95 dark:text-[#bdc1c6] md:flex">
+          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#1a73e8] dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]">
+            Google Maps
+          </span>
           <span>
             Click map to move{" "}
             <strong
