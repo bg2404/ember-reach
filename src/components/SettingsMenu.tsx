@@ -112,7 +112,7 @@ export function SettingsMenu({
               {
                 id: "sf-curated" as const,
                 label: "Miami Showcase",
-                sub: "64 curated Greater Miami venues (zero key)",
+                sub: "128 curated Greater Miami & South FL venues (zero key)",
               },
             ]
           ).map((opt) => (

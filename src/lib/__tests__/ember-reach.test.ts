@@ -81,24 +81,34 @@ describe("Muse Ember pricing calculator", () => {
   });
 });
 
-describe("Expanded Miami & Bay Area showcase + instant local autocomplete", () => {
-  it("contains 140+ unique venues spanning Greater Miami and the Bay Area", () => {
-    expect(SF_CURATED_PLACES.length).toBeGreaterThanOrEqual(140);
+describe("Greater Miami showcase + instant local autocomplete", () => {
+  it("contains 120+ unique curated Greater Miami & South Florida venues", () => {
+    expect(SF_CURATED_PLACES.length).toBeGreaterThanOrEqual(120);
     const ids = new Set(SF_CURATED_PLACES.map((p) => p.id));
     expect(ids.size).toBe(SF_CURATED_PLACES.length);
+    // All showcase venues belong to Greater Miami / South Florida (Homestead to Fort Lauderdale)
+    expect(
+      SF_CURATED_PLACES.every(
+        (p) => p.lat > 25.4 && p.lat < 26.25 && p.lng > -80.6 && p.lng < -80.0
+      )
+    ).toBe(true);
   });
 
-  it("returns instant local matches on prefix keystrokes like Wynwood, South Beach & Marina", () => {
+  it("returns instant local matches on Greater Miami prefix keystrokes like Wynwood, Aventura, Doral & Brickell", () => {
     const wyn = searchLocalBayAreaIndex("Wynw", 5);
     expect(wyn.length).toBeGreaterThan(0);
     expect(wyn[0].label.toLowerCase()).toContain("wynwood");
 
-    const sobe = searchLocalBayAreaIndex("South Be", 5);
-    expect(sobe.length).toBeGreaterThan(0);
+    const av = searchLocalBayAreaIndex("Avent", 5);
+    expect(av.length).toBeGreaterThan(0);
+    expect(av[0].label.toLowerCase()).toContain("aventura");
 
-    const marina = searchLocalBayAreaIndex("Marina", 5);
-    expect(marina.length).toBeGreaterThan(0);
-    expect(marina[0].label.toLowerCase()).toContain("marina");
+    const doral = searchLocalBayAreaIndex("Dora", 5);
+    expect(doral.length).toBeGreaterThan(0);
+
+    const brickell = searchLocalBayAreaIndex("Brick", 5);
+    expect(brickell.length).toBeGreaterThan(0);
+    expect(brickell[0].label.toLowerCase()).toContain("brickell");
   });
 
   it("keeps cached rubric > 4,000 chars to trigger prompt caching", () => {
@@ -107,40 +117,42 @@ describe("Expanded Miami & Bay Area showcase + instant local autocomplete", () =
 });
 
 describe("N-way geospatial overlap & fairness metrics", () => {
+  // Overlapping Greater Miami bounding polygons (Brickell / Downtown / Wynwood)
   const polyA = polygon([
     [
-      [-122.44, 37.75],
-      [-122.40, 37.75],
-      [-122.40, 37.79],
-      [-122.44, 37.79],
-      [-122.44, 37.75],
+      [-80.23, 25.74],
+      [-80.17, 25.74],
+      [-80.17, 25.82],
+      [-80.23, 25.82],
+      [-80.23, 25.74],
     ],
   ]);
   const polyB = polygon([
     [
-      [-122.43, 37.76],
-      [-122.39, 37.76],
-      [-122.39, 37.80],
-      [-122.43, 37.80],
-      [-122.43, 37.76],
+      [-80.22, 25.75],
+      [-80.16, 25.75],
+      [-80.16, 25.83],
+      [-80.22, 25.83],
+      [-80.22, 25.75],
     ],
   ]);
   const polyC = polygon([
     [
-      [-122.435, 37.755],
-      [-122.405, 37.755],
-      [-122.405, 37.785],
-      [-122.435, 37.785],
-      [-122.435, 37.755],
+      [-80.225, 25.745],
+      [-80.175, 25.745],
+      [-80.175, 25.815],
+      [-80.225, 25.815],
+      [-80.225, 25.745],
     ],
   ]);
+  // Disjoint polygon far south in Key Largo
   const polyDOut = polygon([
     [
-      [-122.28, 37.80],
-      [-122.25, 37.80],
-      [-122.25, 37.83],
-      [-122.28, 37.83],
-      [-122.28, 37.80],
+      [-80.48, 25.05],
+      [-80.42, 25.05],
+      [-80.42, 25.12],
+      [-80.48, 25.12],
+      [-80.48, 25.05],
     ],
   ]);
 

@@ -27,8 +27,20 @@ const MIAMI_HUBS: LocalSpot[] = [
   { id: "hub-miami-coconut-grove", label: "Coconut Grove", secondaryText: "Miami, FL", aliases: ["the grove", "cocowalk", "peacock park"], lat: 25.7271, lng: -80.2416 },
   { id: "hub-miami-coral-gables", label: "Coral Gables (Miracle Mile)", secondaryText: "Coral Gables, FL", aliases: ["miracle mile", "gables", "university of miami"], lat: 25.7498, lng: -80.2587 },
   { id: "hub-miami-key-biscayne", label: "Key Biscayne", secondaryText: "Key Biscayne, FL", aliases: ["crandon park", "rickenbacker", "virginia key"], lat: 25.6937, lng: -80.1628 },
-  { id: "hub-miami-little-river", label: "Little River / MiMo", secondaryText: "Miami, FL", aliases: ["little haiti", "mimo", "upper eastside"], lat: 25.8442, lng: -80.1912 },
-  { id: "hub-miami-allapattah", label: "Allapattah", secondaryText: "Miami, FL", aliases: ["rubell museum", "health district"], lat: 25.8005, lng: -80.2191 },
+  { id: "hub-miami-little-river", label: "Little River / MiMo", secondaryText: "Miami, FL", aliases: ["little haiti", "mimo", "upper eastside", "miami shores"], lat: 25.8442, lng: -80.1912 },
+  { id: "hub-miami-allapattah", label: "Allapattah", secondaryText: "Miami, FL", aliases: ["rubell museum", "health district", "miami river"], lat: 25.8005, lng: -80.2191 },
+  { id: "hub-miami-bal-harbour", label: "Bal Harbour / Bay Harbor", secondaryText: "Bal Harbour, FL", aliases: ["bal harbour shops", "bay harbor islands", "surfside"], lat: 25.8884, lng: -80.127 },
+  { id: "hub-miami-sunny-isles", label: "Sunny Isles Beach", secondaryText: "Sunny Isles Beach, FL", aliases: ["sunny isles", "collins ave north"], lat: 25.9429, lng: -80.1234 },
+  { id: "hub-miami-aventura", label: "Aventura", secondaryText: "Aventura, FL", aliases: ["aventura mall", "north miami beach", "nmb"], lat: 25.9565, lng: -80.1392 },
+  { id: "hub-miami-hollywood", label: "Hollywood / Hollywood Beach", secondaryText: "Hollywood, FL", aliases: ["broadwalk", "hallandale", "downtown hollywood"], lat: 26.0112, lng: -80.1495 },
+  { id: "hub-miami-fort-lauderdale", label: "Fort Lauderdale (Las Olas)", secondaryText: "Fort Lauderdale, FL", aliases: ["las olas", "ftl", "lauderdale beach"], lat: 26.1196, lng: -80.1373 },
+  { id: "hub-miami-doral", label: "Doral (CityPlace)", secondaryText: "Doral, FL", aliases: ["cityplace doral", "miami international airport", "mia"], lat: 25.8195, lng: -80.3553 },
+  { id: "hub-miami-hialeah", label: "Hialeah / Miami Springs", secondaryText: "Hialeah, FL", aliases: ["hialeah", "miami springs", "amelia earhart"], lat: 25.8576, lng: -80.2781 },
+  { id: "hub-miami-south-miami", label: "South Miami", secondaryText: "South Miami, FL", aliases: ["sunset place", "somi", "university of miami"], lat: 25.7079, lng: -80.2931 },
+  { id: "hub-miami-pinecrest", label: "Pinecrest", secondaryText: "Pinecrest, FL", aliases: ["pinecrest gardens", "dadeland", "matheson hammock"], lat: 25.667, lng: -80.3081 },
+  { id: "hub-miami-kendall", label: "Kendall", secondaryText: "Miami, FL", aliases: ["west kendall", "kendall lakes", "bird road"], lat: 25.6793, lng: -80.3578 },
+  { id: "hub-miami-palmetto-bay", label: "Palmetto Bay / Cutler Bay", secondaryText: "Palmetto Bay, FL", aliases: ["black point", "deering estate", "cutler bay"], lat: 25.6215, lng: -80.3248 },
+  { id: "hub-miami-homestead", label: "Homestead / Redland", secondaryText: "Homestead, FL", aliases: ["redland", "everglades", "florida city"], lat: 25.4687, lng: -80.4776 },
 ];
 
 function normalize(s: string): string {
