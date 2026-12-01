@@ -5,7 +5,7 @@ export type TravelMode = "pedestrian" | "bicycle" | "auto";
 export type DataSourceMode = "sf-curated" | "osm-live" | "google-live";
 
 export interface OriginPin {
-  id: "A" | "B";
+  id: string; // "A", "B", "C", "D", ...
   label: string;
   lat: number;
   lng: number;
@@ -44,8 +44,13 @@ export interface Place {
   photos: PlacePhoto[];
   reviews: PlaceReview[];
   website?: string;
-  travelMinutesA?: number;
-  travelMinutesB?: number;
+  /** Per-origin estimated travel time in minutes keyed by origin.id */
+  travelMinutesByOrigin?: Record<string, number>;
+  minTravelMinutes?: number;
+  maxTravelMinutes?: number;
+  avgTravelMinutes?: number;
+  travelSpreadMinutes?: number;
+  travelTimeSource?: "estimated" | "routed";
 }
 
 export interface TaggedPhoto {
@@ -121,23 +126,44 @@ export interface BudgetSummary {
 
 export type IsochronePolygon = Feature<Polygon | MultiPolygon>;
 
+export interface ContourItem {
+  originId: string;
+  zone: IsochronePolygon;
+  provider: "valhalla" | "fallback";
+}
+
 export interface IsochroneResponse {
-  polygonA: IsochronePolygon;
-  polygonB: IsochronePolygon | null;
-  activeZone: IsochronePolygon;
-  hasOverlap: boolean;
+  contours: ContourItem[];
+  hasFullOverlap: boolean;
+  activeZone: IsochronePolygon | null;
+  partialZone: IsochronePolygon | null;
+  includedOriginIds: string[];
+  missingOriginIds: string[];
+  overlapCount: number;
   provider: "valhalla" | "fallback";
   bbox: [number, number, number, number];
+}
+
+export interface AutocompleteSuggestion {
+  id: string;
+  label: string;
+  secondaryText: string;
+  source: "local" | "google";
+  /** Present for instant local items (no extra round-trip needed) */
+  lat?: number;
+  lng?: number;
+  /** Present for Google predictions — resolved via /api/place-details */
+  placeId?: string;
 }
 
 export interface PresetScenario {
   id: string;
   title: string;
+  chipLabel?: string;
   subtitle: string;
   query: string;
   customThemes: string[];
-  originA: OriginPin;
-  originB: OriginPin | null;
+  origins: OriginPin[];
   includeVision: boolean;
 }
 

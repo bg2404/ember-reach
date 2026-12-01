@@ -130,7 +130,7 @@ export async function fetchGooglePlacesInBbox(
   zone: IsochronePolygon,
   query: string,
   apiKey: string,
-  limit = 16
+  limit = 20
 ): Promise<Place[]> {
   const [minLng, minLat, maxLng, maxLat] = bbox(zone);
   const centerLat = (minLat + maxLat) / 2;
@@ -147,7 +147,7 @@ export async function fetchGooglePlacesInBbox(
     body: JSON.stringify({
       textQuery: query.slice(0, 120) || "cafe restaurant bar",
       maxResultCount: Math.min(20, limit),
-      locationBias: {
+      locationRestriction: {
         rectangle: {
           low: { latitude: minLat, longitude: minLng },
           high: { latitude: maxLat, longitude: maxLng },
@@ -190,7 +190,15 @@ export async function fetchGooglePlacesInBbox(
     PRICE_LEVEL_VERY_EXPENSIVE: 4,
   };
 
-  return (json.places ?? []).map((gp) => {
+  return (json.places ?? [])
+    .filter(
+      (gp) =>
+        typeof gp.location?.latitude === "number" &&
+        typeof gp.location?.longitude === "number" &&
+        Number.isFinite(gp.location.latitude) &&
+        Number.isFinite(gp.location.longitude)
+    )
+    .map((gp) => {
     const pType = gp.primaryType ?? "restaurant";
     const category: Place["category"] = pType.includes("coffee") || pType.includes("cafe")
       ? "cafe"
@@ -224,8 +232,8 @@ export async function fetchGooglePlacesInBbox(
         `${centerLat.toFixed(2)}, ${centerLng.toFixed(2)}`,
       category,
       address: gp.formattedAddress || "",
-      lat: gp.location?.latitude ?? centerLat,
-      lng: gp.location?.longitude ?? centerLng,
+      lat: gp.location!.latitude,
+      lng: gp.location!.longitude,
       priceLevel: priceMap[gp.priceLevel ?? ""] ?? 2,
       rating: gp.rating ?? 4.4,
       reviewCount: gp.userRatingCount ?? 50,

@@ -6,10 +6,11 @@ import {
   EMBER_PRICING,
   estimateNaiveHighCostUsd,
 } from "@/lib/ember/pricing";
-import { computeActiveZone, filterPlacesInZone } from "@/lib/geo/filter";
+import { computeNWayOverlap, filterPlacesInZone } from "@/lib/geo/filter";
 import { PLACE_TRIAGE_RUBRIC } from "@/lib/ember/rubric";
 import { SF_CURATED_PLACES } from "@/lib/data/sf-places";
 import { DEMO_PRESETS } from "@/lib/data/presets";
+import { searchLocalBayAreaIndex } from "@/lib/data/local-places-index";
 
 describe("Muse Ember pricing calculator", () => {
   it("computes standard <=200K pricing with $0.004/1M cached input", () => {
@@ -19,7 +20,6 @@ describe("Muse Ember pricing calculator", () => {
       completionTokens: 10_000,
     });
     expect(res.under200kTier).toBe(true);
-    // 20K * 0.10/1M + 80K * 0.004/1M + 10K * 0.50/1M = 0.002 + 0.00032 + 0.005 = 0.00732
     expect(res.costUsd).toBeCloseTo(0.00732, 6);
   });
 
@@ -81,68 +81,110 @@ describe("Muse Ember pricing calculator", () => {
   });
 });
 
-describe("Stable cached prompt rubric", () => {
-  it("is long enough (>1,024 tokens ~ 4,000+ chars) to trigger prompt caching", () => {
+describe("Expanded Bay Area showcase & instant local autocomplete", () => {
+  it("contains 70+ venues spanning SF, East Bay, Marin, and Peninsula", () => {
+    expect(SF_CURATED_PLACES.length).toBeGreaterThanOrEqual(70);
+    const ids = new Set(SF_CURATED_PLACES.map((p) => p.id));
+    expect(ids.size).toBe(SF_CURATED_PLACES.length);
+  });
+
+  it("returns instant local matches on prefix keystrokes like Marina & Oakland", () => {
+    const marina = searchLocalBayAreaIndex("Marina", 5);
+    expect(marina.length).toBeGreaterThan(0);
+    expect(marina[0].label.toLowerCase()).toContain("marina");
+
+    const oak = searchLocalBayAreaIndex("Oakland", 5);
+    expect(oak.length).toBeGreaterThan(0);
+  });
+
+  it("keeps cached rubric > 4,000 chars to trigger prompt caching", () => {
     expect(PLACE_TRIAGE_RUBRIC.length).toBeGreaterThan(4000);
   });
 });
 
-describe("Geospatial isochrone intersection & filtering", () => {
-  it("intersects two overlapping polygons and filters SF venues inside", () => {
-    const polyA = polygon([
-      [
-        [-122.435, 37.75],
-        [-122.405, 37.75],
-        [-122.405, 37.785],
-        [-122.435, 37.785],
-        [-122.435, 37.75],
-      ],
-    ]);
-    const polyB = polygon([
-      [
-        [-122.428, 37.76],
-        [-122.395, 37.76],
-        [-122.395, 37.795],
-        [-122.428, 37.795],
-        [-122.428, 37.76],
-      ],
-    ]);
+describe("N-way geospatial overlap & fairness metrics", () => {
+  const polyA = polygon([
+    [
+      [-122.44, 37.75],
+      [-122.40, 37.75],
+      [-122.40, 37.79],
+      [-122.44, 37.79],
+      [-122.44, 37.75],
+    ],
+  ]);
+  const polyB = polygon([
+    [
+      [-122.43, 37.76],
+      [-122.39, 37.76],
+      [-122.39, 37.80],
+      [-122.43, 37.80],
+      [-122.43, 37.76],
+    ],
+  ]);
+  const polyC = polygon([
+    [
+      [-122.435, 37.755],
+      [-122.405, 37.755],
+      [-122.405, 37.785],
+      [-122.435, 37.785],
+      [-122.435, 37.755],
+    ],
+  ]);
+  const polyDOut = polygon([
+    [
+      [-122.28, 37.80],
+      [-122.25, 37.80],
+      [-122.25, 37.83],
+      [-122.28, 37.83],
+      [-122.28, 37.80],
+    ],
+  ]);
 
-    const { activeZone, hasOverlap } = computeActiveZone(polyA, polyB);
-    expect(hasOverlap).toBe(true);
+  it("computes full 3-way overlap and per-origin fairness metrics", () => {
+    const res = computeNWayOverlap([
+      { originId: "A", zone: polyA, provider: "valhalla" },
+      { originId: "B", zone: polyB, provider: "valhalla" },
+      { originId: "C", zone: polyC, provider: "valhalla" },
+    ]);
+    expect(res.hasFullOverlap).toBe(true);
+    expect(res.activeZone).not.toBeNull();
+    expect(res.includedOriginIds).toEqual(["A", "B", "C"]);
+    expect(res.missingOriginIds).toEqual([]);
 
-    const preset = DEMO_PRESETS[1];
-    const inOverlap = filterPlacesInZone(
+    const preset = DEMO_PRESETS[1]; // 3-person meetup
+    const inZone = filterPlacesInZone(
       SF_CURATED_PLACES,
-      activeZone,
-      preset.originA,
-      preset.originB
+      res.activeZone!,
+      preset.origins
     );
-    expect(inOverlap.length).toBeGreaterThan(5);
-    expect(inOverlap.every((p) => typeof p.travelMinutesA === "number")).toBe(true);
-    expect(inOverlap.every((p) => typeof p.travelMinutesB === "number")).toBe(true);
+    expect(inZone.length).toBeGreaterThan(5);
+    expect(inZone.every((p) => Object.keys(p.travelMinutesByOrigin ?? {}).length === 3)).toBe(true);
+    expect(inZone.every((p) => typeof p.travelSpreadMinutes === "number")).toBe(true);
   });
 
-  it("detects non-overlapping polygons cleanly", () => {
-    const polyA = polygon([
-      [
-        [-122.45, 37.75],
-        [-122.44, 37.75],
-        [-122.44, 37.76],
-        [-122.45, 37.76],
-        [-122.45, 37.75],
-      ],
+  it("identifies partial overlap (A+B+C overlap while D is out of range)", () => {
+    const res = computeNWayOverlap([
+      { originId: "A", zone: polyA, provider: "valhalla" },
+      { originId: "B", zone: polyB, provider: "valhalla" },
+      { originId: "C", zone: polyC, provider: "valhalla" },
+      { originId: "D", zone: polyDOut, provider: "valhalla" },
     ]);
-    const polyB = polygon([
-      [
-        [-122.40, 37.79],
-        [-122.39, 37.79],
-        [-122.39, 37.80],
-        [-122.40, 37.80],
-        [-122.40, 37.79],
-      ],
+    expect(res.hasFullOverlap).toBe(false);
+    expect(res.activeZone).toBeNull();
+    expect(res.partialZone).not.toBeNull();
+    expect(res.includedOriginIds).toEqual(["A", "B", "C"]);
+    expect(res.missingOriginIds).toEqual(["D"]);
+    expect(res.overlapCount).toBe(3);
+  });
+
+  it("detects completely disjoint polygons cleanly without leaking polygon A", () => {
+    const res = computeNWayOverlap([
+      { originId: "A", zone: polyA, provider: "valhalla" },
+      { originId: "B", zone: polyDOut, provider: "valhalla" },
     ]);
-    const { hasOverlap } = computeActiveZone(polyA, polyB);
-    expect(hasOverlap).toBe(false);
+    expect(res.hasFullOverlap).toBe(false);
+    expect(res.activeZone).toBeNull();
+    expect(res.partialZone).toBeNull();
+    expect(res.overlapCount).toBe(1);
   });
 });

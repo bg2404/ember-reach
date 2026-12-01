@@ -1,15 +1,15 @@
 import type { Place } from "@/lib/types";
+import { BAY_AREA_EXTRA_PLACES } from "@/lib/data/bay-area-extra";
 
 const U = (id: string) =>
   `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=512&q=75`;
 
 /**
- * Rich, diverse San Francisco venue dataset (36 real neighborhoods & nuanced
- * multi-angle reviews + 512px photography) enabling instant zero-key judging
- * across single-origin walks, two-person bike meetups, and inbound reverse
- * isochrones.
+ * Rich, diverse San Francisco + Greater Bay Area showcase dataset (75 venues
+ * across all of SF, Oakland, Berkeley, Sausalito & Peninsula) enabling instant
+ * zero-key judging across wide travel radii and N-person Bay Area meetups.
  */
-export const SF_CURATED_PLACES: Place[] = [
+const SF_CORE_PLACES: Place[] = [
   // === MISSION & DOLORES ===
   {
     id: "sf-four-barrel-valencia",
@@ -992,4 +992,9 @@ export const SF_CURATED_PLACES: Place[] = [
       { id: "tl-r2", author: "Megan C.", rating: 5, date: "2 weeks ago", text: "Walk-in friendly at 4:30–6 PM; fills up fast on weekends. Best for 2–4 people." },
     ],
   },
+];
+
+export const SF_CURATED_PLACES: Place[] = [
+  ...SF_CORE_PLACES,
+  ...BAY_AREA_EXTRA_PLACES,
 ];

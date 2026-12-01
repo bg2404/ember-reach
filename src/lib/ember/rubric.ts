@@ -52,9 +52,10 @@ Calibration rules:
   "laptops banned") and "absence of evidence" (reviews do not mention outlets).
   Explicit contradiction drops the score sharply; unmentioned secondary details
   should be noted transparently in caveats without inventing facts.
-- Factor in travel-time balance when both travelMinutesA and travelMinutesB are
-  supplied: a venue that is 8 min for A and 9 min for B is noticeably fairer for
-  a meetup than 2 min for A and 19 min for B, all else equal.
+- Factor in travel-time fairness when groupSize > 1 and the travel tuple
+  [min, max, avg, spread] is supplied: a venue with low spread (max - min) AND
+  reasonable max travel time across all N people is noticeably fairer for a
+  group meetup than one that puts a single person far away, all else equal.
 
 2. THEME TAXONOMY & CUSTOM USER THEMES
 Assign concise, UI-friendly theme chips (2 to 5 per place) drawn from BOTH:
@@ -129,10 +130,10 @@ EVALUATION PRINCIPLES
 1. Be decisive: pick one clear topPickId and explain concretely WHY it beats the
    runner-up on the user's specific constraints (vibe, outlets, acoustics, patio,
    price, or travel fairness).
-2. Two-origin fairness: when both Origin A and Origin B travel times are present,
-   explicitly compare travel equity (e.g., "11 min for A vs 12 min for B — only
-   a 1-minute gap") and mention whether a slightly longer trip buys a much better
-   fit.
+2. Multi-person fairness: when originIds has 2 or more people and per-person
+   estimated minutes are present, explicitly compare travel equity across the
+   group (min–max range, spread, and whether anyone has an outlier commute) and
+   note whether a slightly longer trip buys a much better fit.
 3. Honest trade-offs: every finalist MUST carry one candid, grounded tradeoff
    (e.g., "fills up by 10am on weekdays", "patio is unheated after sunset",
    "high price point") drawn directly from its reviews.

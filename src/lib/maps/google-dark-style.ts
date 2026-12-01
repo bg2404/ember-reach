@@ -1,88 +1,3 @@
-/**
- * Authentic Google Maps Dark Mode palette (#242f3e land, #17263c water,
- * #263c3f parks, #38414e roads, #746855 highways, #d59563 locality labels).
- */
-export const GOOGLE_MAPS_DARK_STYLES = [
-  { elementType: "geometry", stylers: [{ color: "#242f3e" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#242f3e" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#746855" }] },
-  {
-    featureType: "administrative.locality",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#d59563" }],
-  },
-  {
-    featureType: "poi",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#d59563" }],
-  },
-  {
-    featureType: "poi.park",
-    elementType: "geometry",
-    stylers: [{ color: "#263c3f" }],
-  },
-  {
-    featureType: "poi.park",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#6b9a76" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry",
-    stylers: [{ color: "#38414e" }],
-  },
-  {
-    featureType: "road",
-    elementType: "geometry.stroke",
-    stylers: [{ color: "#212a37" }],
-  },
-  {
-    featureType: "road",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#9ca5b3" }],
-  },
-  {
-    featureType: "road.highway",
-    elementType: "geometry",
-    stylers: [{ color: "#746855" }],
-  },
-  {
-    featureType: "road.highway",
-    elementType: "geometry.stroke",
-    stylers: [{ color: "#1f2835" }],
-  },
-  {
-    featureType: "road.highway",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#f3d19c" }],
-  },
-  {
-    featureType: "transit",
-    elementType: "geometry",
-    stylers: [{ color: "#2f3948" }],
-  },
-  {
-    featureType: "transit.station",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#d59563" }],
-  },
-  {
-    featureType: "water",
-    elementType: "geometry",
-    stylers: [{ color: "#17263c" }],
-  },
-  {
-    featureType: "water",
-    elementType: "labels.text.fill",
-    stylers: [{ color: "#515c6d" }],
-  },
-  {
-    featureType: "water",
-    elementType: "labels.text.stroke",
-    stylers: [{ color: "#17263c" }],
-  },
-];
-
 interface RawMapLibreStyle {
   layers: Array<{
     id: string;
@@ -107,9 +22,8 @@ function fetchBaseLibertyStyle(): Promise<RawMapLibreStyle> {
 }
 
 /**
- * Transforms OpenFreeMap's Liberty vector style into Google Maps' modern Light Mode
- * palette (#f1f3f4 land, #aadaff water, #c3ecb2/#ceead6 parks, #ffffff streets with
- * #dadce0 casings, #fde293/#fbbc04 highways, #3c4043 crisp labels).
+ * Recolours OpenFreeMap Liberty into Google Maps' modern Light palette
+ * (#f1f3f4 land, #9cc0f9 water, #ceead6 parks, #ffffff streets, #fdd663 highways).
  */
 export async function getGoogleLightMapLibreStyle(): Promise<Record<string, unknown>> {
   if (cachedMapLibreLightStyle) return cachedMapLibreLightStyle;
@@ -149,8 +63,6 @@ export async function getGoogleLightMapLibreStyle(): Promise<Record<string, unkn
         paint["fill-color"] = "#eef1f4";
       } else if (id.includes("aeroway")) {
         paint["fill-color"] = "#e4e7eb";
-      } else if (id.includes("residential") || id.includes("sand") || id.includes("ice")) {
-        paint["fill-color"] = "#f1f3f4";
       } else {
         paint["fill-color"] = "#f1f3f4";
       }
@@ -190,9 +102,6 @@ export async function getGoogleLightMapLibreStyle(): Promise<Record<string, unkn
       } else if (id.includes("park")) {
         paint["text-color"] = "#188038";
         paint["text-halo-color"] = "#ffffff";
-      } else if (id.includes("highway") || id.includes("motorway")) {
-        paint["text-color"] = "#3c4043";
-        paint["text-halo-color"] = "#ffffff";
       } else if (id.includes("place") || id.includes("city") || id.includes("town") || id.includes("suburb") || id.includes("neighbourhood")) {
         paint["text-color"] = "#3c4043";
         paint["text-halo-color"] = "#ffffff";
@@ -207,17 +116,14 @@ export async function getGoogleLightMapLibreStyle(): Promise<Record<string, unkn
     return { ...layer, paint };
   });
 
-  cachedMapLibreLightStyle = {
-    ...style,
-    layers: transformedLayers,
-  };
+  cachedMapLibreLightStyle = { ...style, layers: transformedLayers };
   return cachedMapLibreLightStyle;
 }
 
 /**
- * Transforms OpenFreeMap's Liberty vector style into the authentic Google Maps
- * Dark Mode color palette (#242f3e land, #17263c water, #263c3f parks,
- * #38414e roads, #746855 highways, #d59563 locality labels).
+ * Recolours OpenFreeMap Liberty into a modern Google Maps Dark consumer palette
+ * (slate-blue land #242f3e, navy water #17263c, forest parks #263c3f, cool-grey
+ * roads & highways #38414e/#465264/#5b6779, near-white labels #d5d9e0 — no tan/orange).
  */
 export async function getGoogleDarkMapLibreStyle(): Promise<Record<string, unknown>> {
   if (cachedMapLibreDarkStyle) return cachedMapLibreDarkStyle;
@@ -232,7 +138,7 @@ export async function getGoogleDarkMapLibreStyle(): Promise<Record<string, unkno
     if (layer.type === "background") {
       paint["background-color"] = "#242f3e";
     } else if (layer.type === "raster" && id.includes("natural_earth")) {
-      paint["raster-opacity"] = 0.08;
+      paint["raster-opacity"] = 0.06;
     } else if (layer.type === "fill") {
       if (sl === "water" || id.includes("water")) {
         paint["fill-color"] = "#17263c";
@@ -249,13 +155,9 @@ export async function getGoogleDarkMapLibreStyle(): Promise<Record<string, unkno
         if ("fill-outline-color" in paint) paint["fill-outline-color"] = "#2e4a4d";
       } else if (sl === "building" || id.includes("building")) {
         paint["fill-color"] = "#2c3747";
-        paint["fill-outline-color"] = "#1e2734";
-      } else if (id.includes("aeroway")) {
+        paint["fill-outline-color"] = "#1f2835";
+      } else if (id.includes("aeroway") || id.includes("hospital") || id.includes("school")) {
         paint["fill-color"] = "#2b3646";
-      } else if (id.includes("hospital") || id.includes("school")) {
-        paint["fill-color"] = "#2b3748";
-      } else if (id.includes("residential") || id.includes("sand") || id.includes("ice")) {
-        paint["fill-color"] = "#212b38";
       } else {
         paint["fill-color"] = "#242f3e";
       }
@@ -266,11 +168,11 @@ export async function getGoogleDarkMapLibreStyle(): Promise<Record<string, unkno
       if (sl === "waterway" || id.includes("water")) {
         paint["line-color"] = "#17263c";
       } else if (id.includes("casing")) {
-        paint["line-color"] = "#1d2633";
+        paint["line-color"] = "#1f2835";
       } else if (id.includes("motorway") || id.includes("trunk")) {
-        paint["line-color"] = "#746855";
+        paint["line-color"] = "#5b6779";
       } else if (id.includes("primary") || id.includes("secondary") || id.includes("tertiary")) {
-        paint["line-color"] = "#4a5768";
+        paint["line-color"] = "#465264";
       } else if (id.includes("rail") || id.includes("transit")) {
         paint["line-color"] = "#3b4859";
       } else if (id.includes("boundary")) {
@@ -287,21 +189,21 @@ export async function getGoogleDarkMapLibreStyle(): Promise<Record<string, unkno
         paint["text-color"] = "#6b829e";
         paint["text-halo-color"] = "#17263c";
       } else if (id.includes("park")) {
-        paint["text-color"] = "#82b48e";
-        paint["text-halo-color"] = "#1f3033";
+        paint["text-color"] = "#81c995";
+        paint["text-halo-color"] = "#263c3f";
       } else if (id.includes("highway") || id.includes("motorway")) {
-        paint["text-color"] = "#f3d19c";
-        paint["text-halo-color"] = "#1f2835";
+        paint["text-color"] = "#c5cbd5";
+        paint["text-halo-color"] = "#242f3e";
       } else if (id.includes("place") || id.includes("city") || id.includes("town") || id.includes("suburb") || id.includes("neighbourhood")) {
-        paint["text-color"] = "#d59563";
-        paint["text-halo-color"] = "#1e2734";
+        paint["text-color"] = "#d5d9e0";
+        paint["text-halo-color"] = "#242f3e";
         paint["text-halo-width"] = 1.5;
       } else if (id.includes("poi")) {
-        paint["text-color"] = "#c9a47c";
-        paint["text-halo-color"] = "#1e2734";
+        paint["text-color"] = "#9aa5b4";
+        paint["text-halo-color"] = "#242f3e";
       } else {
-        paint["text-color"] = "#a8b3c2";
-        paint["text-halo-color"] = "#1e2734";
+        paint["text-color"] = "#9aa5b4";
+        paint["text-halo-color"] = "#242f3e";
         paint["text-halo-width"] = 1.2;
       }
     }
@@ -309,9 +211,6 @@ export async function getGoogleDarkMapLibreStyle(): Promise<Record<string, unkno
     return { ...layer, paint };
   });
 
-  cachedMapLibreDarkStyle = {
-    ...style,
-    layers: transformedLayers,
-  };
+  cachedMapLibreDarkStyle = { ...style, layers: transformedLayers };
   return cachedMapLibreDarkStyle;
 }

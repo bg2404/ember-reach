@@ -2,28 +2,14 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bike,
-  Bookmark,
-  Car,
   ChevronLeft,
   ChevronRight,
-  Eye,
-  Flame,
-  Footprints,
-  HardDrive,
-  KeyRound,
-  Layers,
-  Loader2,
+  Info,
   MapPin,
   Moon,
-  Plus,
-  RefreshCw,
-  Search,
   SlidersHorizontal,
   Sparkles,
   Sun,
-  Trash2,
-  Users,
   X,
 } from "lucide-react";
 import type {
@@ -35,12 +21,15 @@ import type {
   Place,
   PresetScenario,
   SynthesisSummary,
-  TravelMode,
 } from "@/lib/types";
 import { DEMO_PRESETS } from "@/lib/data/presets";
+import { haversineKm } from "@/lib/geo/filter";
+import { formatUsd } from "@/lib/ember/pricing";
 import { MapView } from "@/components/MapView";
 import { PlaceCard, PlaceDetailView } from "@/components/PlaceCard";
 import { BudgetLedger } from "@/components/BudgetLedger";
+import { ReachBar } from "@/components/ReachBar";
+import { SettingsMenu } from "@/components/SettingsMenu";
 
 interface ServerConfig {
   hasModelApiKey: boolean;
@@ -50,34 +39,32 @@ interface ServerConfig {
   cumulativeSpendUsd: number;
 }
 
-const TRAVEL_MODES: Array<{ id: TravelMode; label: string; icon: React.ReactNode }> = [
-  { id: "pedestrian", label: "Walk", icon: <Footprints className="h-3.5 w-3.5" /> },
-  { id: "bicycle", label: "Bike", icon: <Bike className="h-3.5 w-3.5" /> },
-  { id: "auto", label: "Drive", icon: <Car className="h-3.5 w-3.5" /> },
-];
-
 export function EmberReachApp() {
   const initial = DEMO_PRESETS[0];
+
+  const [devMode, setDevMode] = useState(false);
+  const [demoQueryFlag, setDemoQueryFlag] = useState(false);
 
   const [config, setConfig] = useState<ServerConfig | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKeyModal, setShowKeyModal] = useState(false);
+  const [showReceiptInfo, setShowReceiptInfo] = useState(false);
 
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [showTravelControls, setShowTravelControls] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const [activePresetId, setActivePresetId] = useState<string>(initial.id);
-  const [originA, setOriginA] = useState<OriginPin>(initial.originA);
-  const [originB, setOriginB] = useState<OriginPin | null>(initial.originB);
-  const [activePlacementPin, setActivePlacementPin] = useState<"A" | "B">("A");
+  const [origins, setOrigins] = useState<OriginPin[]>(initial.origins);
+  const [placing, setPlacing] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
 
   const [query, setQuery] = useState<string>(initial.query);
   const [customThemes, setCustomThemes] = useState<string[]>(initial.customThemes);
-  const [newThemeDraft, setNewThemeDraft] = useState("");
   const [includeVision, setIncludeVision] = useState<boolean>(true);
   const [useLocalCache, setUseLocalCache] = useState<boolean>(true);
-  const [dataSource, setDataSource] = useState<DataSourceMode>("sf-curated");
+  const [dataSource, setDataSource] = useState<DataSourceMode>("google-live");
 
   const [isochrone, setIsochrone] = useState<IsochroneResponse | null>(null);
   const [rawPlaces, setRawPlaces] = useState<Place[]>([]);
@@ -89,41 +76,114 @@ export function EmberReachApp() {
   );
 
   const [isRunning, setIsRunning] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "reach" | "triage" | "synthesis">(
+    "idle"
+  );
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<string[]>([]);
-  const [activeGlobalTheme, setActiveGlobalTheme] = useState<string>("All");
-  const [showSavedOnly, setShowSavedOnly] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<string>("All");
 
-  const abortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const reachAbortRef = useRef<AbortController | null>(null);
+  const reachDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    fetch("/api/config")
-      .then((r) => r.json())
-      .then((d: ServerConfig) => setConfig(d))
-      .catch(() => {});
+    const initialTheme =
+      document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    setTheme(initialTheme);
+    const params = new URLSearchParams(window.location.search);
+    setDevMode(params.get("dev") === "1");
+    setDemoQueryFlag(params.get("demo") === "1");
   }, []);
+
+  const updateTheme = useCallback((next: "light" | "dark") => {
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem("emberreach-theme", next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPlacing(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placing]);
 
   const hasActiveKey = Boolean(config?.hasModelApiKey || apiKeyInput.trim());
 
+  /**
+   * Free, debounced road-network reachability refresh (/api/isochrone only).
+   */
+  const refreshReach = useCallback(
+    (nextOrigins: OriginPin[], markStale = true) => {
+      const valid = nextOrigins.filter((o) => o.label.trim().length > 0);
+      if (valid.length === 0) return;
+      if (reachDebounceRef.current) clearTimeout(reachDebounceRef.current);
+      if (markStale) setStale(true);
+
+      reachDebounceRef.current = setTimeout(async () => {
+        reachAbortRef.current?.abort();
+        const controller = new AbortController();
+        reachAbortRef.current = controller;
+
+        try {
+          const res = await fetch("/api/isochrone", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ origins: valid }),
+            signal: controller.signal,
+          });
+          if (!res.ok) return;
+          const isoData = (await res.json()) as IsochroneResponse;
+          setIsochrone(isoData);
+        } catch {
+          // ignore abort
+        }
+      }, 350);
+    },
+    []
+  );
+
+  /**
+   * Explicit metered search: computes N-way reachability, fetches venues in the
+   * full (or best partial) shared zone, and streams Muse Ember analysis.
+   */
   const runSearch = useCallback(
     async (overrides?: {
-      originA?: OriginPin;
-      originB?: OriginPin | null;
+      origins?: OriginPin[];
       query?: string;
       customThemes?: string[];
       includeVision?: boolean;
       useLocalCache?: boolean;
       dataSource?: DataSourceMode;
     }) => {
-      abortRef.current?.abort();
+      if (reachDebounceRef.current) clearTimeout(reachDebounceRef.current);
+      reachAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
       const controller = new AbortController();
-      abortRef.current = controller;
+      searchAbortRef.current = controller;
 
-      const oA = overrides?.originA ?? originA;
-      const oB = overrides?.originB !== undefined ? overrides.originB : originB;
+      const rawOrigins = overrides?.origins ?? origins;
+      const validOrigins = rawOrigins.filter((o) => o.label.trim().length > 0);
+      if (validOrigins.length === 0) return;
+
       const q = overrides?.query ?? query;
       const themes = overrides?.customThemes ?? customThemes;
       const vision = overrides?.includeVision ?? includeVision;
@@ -131,82 +191,89 @@ export function EmberReachApp() {
       const source = overrides?.dataSource ?? dataSource;
 
       setIsRunning(true);
+      setStale(false);
+      setPhase("reach");
       setErrorMsg(null);
-      setActiveGlobalTheme("All");
-      setStatusMessage("Computing road-network reachability via Valhalla…");
+      setActiveFilter("All");
+      setStatusMessage("Computing reachability zone…");
 
       try {
         const isoRes = await fetch("/api/isochrone", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ originA: oA, originB: oB }),
+          body: JSON.stringify({ origins: validOrigins }),
           signal: controller.signal,
         });
         if (!isoRes.ok) {
-          throw new Error("Failed to compute road-network isochrone");
+          throw new Error("Could not compute road-network isochrone");
         }
         const isoData = (await isoRes.json()) as IsochroneResponse;
         setIsochrone(isoData);
 
-        if (oB && !isoData.hasOverlap) {
+        // Pick full intersection if present, else partial overlap zone so user still gets useful spots
+        const searchZone = isoData.activeZone ?? isoData.partialZone;
+        if (!searchZone) {
           setRawPlaces([]);
           setAnalyzedPlaces([]);
           setSynthesis({
-            headline: "Origin A & Origin B travel zones don’t overlap yet",
+            headline: "No spot works for everyone yet",
             topPickId: "",
             comparisonNote:
-              "Increase travel time or switch to biking/driving so the two road-network boundaries intersect.",
+              "Try extending travel times or switching to biking so your travel zones overlap.",
             finalists: [],
           });
           setStatusMessage("");
+          setPhase("idle");
           setIsRunning(false);
           return;
         }
 
-        setStatusMessage(
-          oB
-            ? "Finding venues inside the 2-person fair overlap zone…"
-            : "Finding venues inside your travel boundary…"
-        );
+        setStatusMessage("Finding reachable places…");
         const placesRes = await fetch("/api/places", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            activeZone: isoData.activeZone,
-            originA: oA,
-            originB: oB,
+            activeZone: searchZone,
+            origins: validOrigins,
             dataSource: source,
             query: q,
           }),
           signal: controller.signal,
         });
         if (!placesRes.ok) {
-          throw new Error("Failed to load venues in zone");
+          throw new Error("Could not load venues inside this zone");
         }
         const placesData = (await placesRes.json()) as {
           places: Place[];
           note?: string;
         };
+        if (placesData.note) {
+          console.debug("[EmberReach]", placesData.note);
+        }
         setRawPlaces(placesData.places);
+        setAnalyzedPlaces([]);
+        setSynthesis(null);
 
         if (placesData.places.length === 0) {
-          setAnalyzedPlaces([]);
           setSynthesis({
-            headline: "No venues found inside this boundary",
+            headline: "No places match here yet",
             topPickId: "",
-            comparisonNote:
-              placesData.note ||
-              "Try widening your travel time or switching to Live OSM / Google Places if your pin is outside SF.",
+            comparisonNote: !config?.hasGooglePlacesKey
+              ? "Our richest demo data is in the Bay Area right now."
+              : "Try extending travel time or broadening your query.",
             finalists: [],
           });
           setStatusMessage("");
+          setPhase("idle");
           setIsRunning(false);
           return;
         }
 
+        setPhase("triage");
         setStatusMessage(
-          `Analyzing ${placesData.places.length} reachable places with Muse Ember…`
+          `Ranking ${placesData.places.length} places with Muse Ember…`
         );
+
         const analyzeRes = await fetch("/api/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -214,8 +281,7 @@ export function EmberReachApp() {
             places: placesData.places,
             query: q,
             customThemes: themes,
-            originA: oA,
-            originB: oB,
+            origins: validOrigins,
             includeVision: vision,
             useLocalCache: cache,
             apiKeyOverride: apiKeyInput.trim() || undefined,
@@ -224,12 +290,13 @@ export function EmberReachApp() {
         });
 
         if (!analyzeRes.ok || !analyzeRes.body) {
-          throw new Error("Muse Ember analysis endpoint returned an error");
+          throw new Error("Muse Ember analysis returned an error");
         }
 
         const reader = analyzeRes.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
+        let sawBatch = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -239,23 +306,30 @@ export function EmberReachApp() {
           buffer = frames.pop() ?? "";
 
           for (const frame of frames) {
-            const line = frame
-              .split("\n")
-              .find((l) => l.startsWith("data: "));
+            const line = frame.split("\n").find((l) => l.startsWith("data: "));
             if (!line) continue;
             const payload = JSON.parse(line.slice(6));
-            if (payload.type === "status" && payload.message) {
-              setStatusMessage(payload.message);
+            if (payload.type === "status") {
+              if (sawBatch) {
+                setPhase("synthesis");
+                setStatusMessage("Comparing top finalists…");
+              } else if (payload.message) {
+                setStatusMessage(payload.message);
+              }
             } else if (payload.type === "batch") {
-              if (payload.message) setStatusMessage(payload.message);
+              sawBatch = true;
               if (payload.places) setAnalyzedPlaces(payload.places);
               if (payload.budget) setBudget(payload.budget);
+              setStatusMessage(
+                `Ranked ${payload.places?.length ?? 0} of ${placesData.places.length} places…`
+              );
             } else if (payload.type === "complete") {
               if (payload.places) setAnalyzedPlaces(payload.places);
               if (payload.synthesis) setSynthesis(payload.synthesis);
               if (payload.budget) setBudget(payload.budget);
               if (payload.mode) setRunMode(payload.mode);
               setStatusMessage("");
+              setPhase("idle");
             } else if (payload.type === "error") {
               setErrorMsg(payload.message || "Muse Ember call failed");
             }
@@ -267,86 +341,111 @@ export function EmberReachApp() {
         }
       } finally {
         setIsRunning(false);
+        setPhase("idle");
       }
     },
-    [originA, originB, query, customThemes, includeVision, useLocalCache, dataSource, apiKeyInput]
+    [
+      origins,
+      query,
+      customThemes,
+      includeVision,
+      useLocalCache,
+      dataSource,
+      apiKeyInput,
+      config?.hasGooglePlacesKey,
+    ]
   );
 
+  // Resolve source seamlessly server-side & auto-run once
   const didAutoRun = useRef(false);
   useEffect(() => {
-    if (didAutoRun.current) return;
-    didAutoRun.current = true;
-    runSearch();
-  }, [runSearch]);
+    const params = new URLSearchParams(window.location.search);
+    const forceDemo = params.get("demo") === "1";
+
+    fetch("/api/config")
+      .then((r) => r.json())
+      .then((d: ServerConfig) => {
+        setConfig(d);
+        const preferredSource: DataSourceMode =
+          d.hasGooglePlacesKey && !forceDemo ? "google-live" : "sf-curated";
+        setDataSource(preferredSource);
+        if (!didAutoRun.current) {
+          didAutoRun.current = true;
+          runSearch({ dataSource: preferredSource });
+        }
+      })
+      .catch(() => {
+        if (!didAutoRun.current) {
+          didAutoRun.current = true;
+          runSearch({ dataSource: "sf-curated" });
+        }
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleOriginsChange = useCallback(
+    (next: OriginPin[], triggerReach = true) => {
+      setOrigins(next);
+      setActivePresetId("custom");
+      if (triggerReach) {
+        refreshReach(next, true);
+      }
+    },
+    [refreshReach]
+  );
+
+  const labelForDroppedPin = useCallback(
+    (lat: number, lng: number) => {
+      const pool = analyzedPlaces.length > 0 ? analyzedPlaces : rawPlaces;
+      let nearest: { neighborhood: string; distKm: number } | null = null;
+      for (const p of pool) {
+        const d = haversineKm(lat, lng, p.lat, p.lng);
+        if (d <= 0.8 && (!nearest || d < nearest.distKm)) {
+          nearest = { neighborhood: p.neighborhood, distKm: d };
+        }
+      }
+      return nearest ? `Near ${nearest.neighborhood}` : "Dropped pin";
+    },
+    [analyzedPlaces, rawPlaces]
+  );
+
+  const handleMapClick = useCallback(
+    (lat: number, lng: number) => {
+      if (!placing) {
+        setSelectedPlaceId(null);
+        setSettingsOpen(false);
+        setShowReceiptInfo(false);
+        return;
+      }
+
+      const label = labelForDroppedPin(lat, lng);
+      const next = origins.map((o) =>
+        o.id === placing ? { ...o, lat, lng, label } : o
+      );
+      setOrigins(next);
+      setActivePresetId("custom");
+      setPlacing(null);
+      refreshReach(next, true);
+    },
+    [placing, origins, labelForDroppedPin, refreshReach]
+  );
 
   const applyPreset = (preset: PresetScenario) => {
     setActivePresetId(preset.id);
-    setOriginA(preset.originA);
-    setOriginB(preset.originB);
-    setActivePlacementPin("A");
+    setOrigins(preset.origins);
+    setPlacing(null);
     setQuery(preset.query);
     setCustomThemes(preset.customThemes);
     setIncludeVision(preset.includeVision);
     setSelectedPlaceId(null);
     setSidebarOpen(true);
     runSearch({
-      originA: preset.originA,
-      originB: preset.originB,
+      origins: preset.origins,
       query: preset.query,
       customThemes: preset.customThemes,
       includeVision: preset.includeVision,
-      dataSource,
+      dataSource: demoQueryFlag ? "sf-curated" : dataSource,
     });
-  };
-
-  const handleMapClickPin = useCallback(
-    (lat: number, lng: number) => {
-      if (activePlacementPin === "B" && originB) {
-        setOriginB({
-          ...originB,
-          lat,
-          lng,
-          label: `Pin B (${lat.toFixed(3)}, ${lng.toFixed(3)})`,
-        });
-      } else {
-        setOriginA((prev) => ({
-          ...prev,
-          lat,
-          lng,
-          label: `Pin A (${lat.toFixed(3)}, ${lng.toFixed(3)})`,
-        }));
-      }
-      setActivePresetId("custom");
-      setShowTravelControls(true);
-    },
-    [activePlacementPin, originB]
-  );
-
-  const toggleOriginB = () => {
-    if (originB) {
-      setOriginB(null);
-      setActivePlacementPin("A");
-    } else {
-      setOriginB({
-        id: "B",
-        label: "North Beach",
-        lat: 37.7995,
-        lng: -122.4091,
-        mode: originA.mode,
-        minutes: originA.minutes,
-        reverse: false,
-      });
-      setActivePlacementPin("B");
-      setShowTravelControls(true);
-    }
-    setActivePresetId("custom");
-  };
-
-  const addCustomTheme = () => {
-    const clean = newThemeDraft.trim();
-    if (!clean || customThemes.includes(clean)) return;
-    setCustomThemes((prev) => [...prev, clean]);
-    setNewThemeDraft("");
   };
 
   const toggleSavePlace = (id: string) => {
@@ -360,64 +459,137 @@ export function EmberReachApp() {
     setSidebarOpen(true);
   }, []);
 
-  const availableThemes = useMemo(() => {
+  // Recovery helpers for Partial / No Overlap
+  const missingIds = isochrone?.missingOriginIds ?? [];
+  const isPartialOverlap = Boolean(
+    origins.length > 1 && isochrone && !isochrone.hasFullOverlap && isochrone.partialZone
+  );
+  const isNoOverlap = Boolean(
+    origins.length > 1 && isochrone && !isochrone.hasFullOverlap && !isochrone.partialZone
+  );
+
+  const extendMissingOrigins = (deltaMins: number) => {
+    const missingSet = new Set(missingIds);
+    const next = origins.map((o) =>
+      missingSet.size === 0 || missingSet.has(o.id)
+        ? { ...o, minutes: Math.min(45, o.minutes + deltaMins) }
+        : o
+    );
+    setOrigins(next);
+    runSearch({ origins: next });
+  };
+
+  const switchMissingToBike = () => {
+    const missingSet = new Set(missingIds);
+    const next: OriginPin[] = origins.map((o) =>
+      missingSet.size === 0 || missingSet.has(o.id)
+        ? { ...o, mode: o.mode === "pedestrian" ? "bicycle" : "auto" }
+        : o
+    );
+    setOrigins(next);
+    runSearch({ origins: next });
+  };
+
+  const removeMissingOrigins = () => {
+    const missingSet = new Set(missingIds);
+    const kept = origins
+      .filter((o) => !missingSet.has(o.id))
+      .map((o, i) => ({ ...o, id: String.fromCharCode(65 + i) }));
+    if (kept.length === 0) return;
+    setOrigins(kept);
+    runSearch({ origins: kept });
+  };
+
+  const filterChips = useMemo(() => {
     const counts = new Map<string, number>();
     for (const p of analyzedPlaces) {
       for (const t of p.themes) {
         counts.set(t, (counts.get(t) ?? 0) + 1);
       }
     }
-    return Array.from(counts.entries())
+    const ordered: Array<{ id: string; label: string; count?: number }> = [
+      { id: "All", label: "All" },
+    ];
+    const seen = new Set<string>(["All"]);
+
+    for (const req of customThemes) {
+      const c = counts.get(req) ?? 0;
+      if (c > 0 && !seen.has(req)) {
+        ordered.push({ id: req, label: req, count: c });
+        seen.add(req);
+      }
+    }
+
+    const discovered = Array.from(counts.entries())
+      .filter(([t]) => !seen.has(t))
       .sort((a, b) => b[1] - a[1])
-      .map(([t]) => t)
-      .slice(0, 8);
-  }, [analyzedPlaces]);
+      .slice(0, 6);
+
+    for (const [t, c] of discovered) {
+      ordered.push({ id: t, label: t, count: c });
+      seen.add(t);
+    }
+
+    if (savedIds.length > 0) {
+      ordered.push({ id: "__saved__", label: "Saved", count: savedIds.length });
+    }
+    return ordered;
+  }, [analyzedPlaces, customThemes, savedIds.length]);
 
   const visiblePlaces = useMemo(() => {
     return analyzedPlaces.filter((p) => {
-      if (showSavedOnly && !savedIds.includes(p.id)) return false;
-      if (activeGlobalTheme !== "All" && !p.themes.includes(activeGlobalTheme)) {
-        return false;
-      }
+      if (activeFilter === "__saved__") return savedIds.includes(p.id);
+      if (activeFilter !== "All") return p.themes.includes(activeFilter);
       return true;
     });
-  }, [analyzedPlaces, activeGlobalTheme, showSavedOnly, savedIds]);
+  }, [analyzedPlaces, activeFilter, savedIds]);
+
+  const mapPlaces = useMemo(() => {
+    const analyzedById = new Map(analyzedPlaces.map((p) => [p.id, p]));
+    const base =
+      rawPlaces.length > 0
+        ? rawPlaces.map((p) => analyzedById.get(p.id) ?? p)
+        : analyzedPlaces;
+
+    if (activeFilter === "__saved__") {
+      return base.filter((p) => savedIds.includes(p.id));
+    }
+    if (activeFilter !== "All") {
+      return base.filter((p) => {
+        const ap = analyzedById.get(p.id);
+        return ap ? ap.themes.includes(activeFilter) : false;
+      });
+    }
+    return base;
+  }, [rawPlaces, analyzedPlaces, activeFilter, savedIds]);
+
+  const finalistIds = useMemo(() => {
+    if (synthesis?.finalists?.length) {
+      return synthesis.finalists.map((f) => f.placeId);
+    }
+    return analyzedPlaces.slice(0, 4).map((p) => p.id);
+  }, [synthesis, analyzedPlaces]);
 
   const selectedPlace = useMemo(
     () => analyzedPlaces.find((p) => p.id === selectedPlaceId) ?? null,
     [analyzedPlaces, selectedPlaceId]
   );
 
-  const modeLabel = (m: TravelMode) =>
-    m === "pedestrian" ? "walk" : m === "bicycle" ? "bike" : "drive";
+  const validOrigins = useMemo(
+    () => origins.filter((o) => o.label.trim().length > 0),
+    [origins]
+  );
+
+  const totalPhotosAnalyzed = useMemo(
+    () => (budget?.calls ?? []).reduce((s, c) => s + c.imagesSent, 0),
+    [budget]
+  );
 
   return (
-    <div
-      className={`${
-        theme === "dark" ? "dark" : ""
-      } relative h-screen w-screen overflow-hidden bg-[#f8f4f0] dark:bg-[#17181c]`}
-    >
-      {/* Full-Bleed Interactive Google-Maps-Style Canvas */}
-      <div className="absolute inset-0">
-        <MapView
-          originA={originA}
-          originB={originB}
-          isochrone={isochrone}
-          places={analyzedPlaces.length > 0 ? visiblePlaces : rawPlaces}
-          selectedPlaceId={selectedPlaceId}
-          topPickId={synthesis?.topPickId ?? null}
-          activePlacementPin={activePlacementPin}
-          sidebarOpen={sidebarOpen}
-          theme={theme}
-          onThemeChange={setTheme}
-          onMapClickPin={handleMapClickPin}
-          onSelectPlace={handleSelectPlace}
-        />
-      </div>
-
-      {/* Left Google Maps Sheet (Crisp White in Light Mode, Charcoal #202124 in Dark Mode) */}
+    <div className="relative h-dvh w-screen overflow-hidden bg-canvas text-fg-1">
+      {/* Left Sheet (408px, z-20) */}
       <aside
-        className={`gmaps-shadow-lg absolute bottom-0 left-0 top-0 z-30 flex w-[408px] max-w-[92vw] flex-col bg-white transition-transform duration-300 dark:border-r dark:border-[#3c4043] dark:bg-[#202124] ${
+        className={`absolute bottom-0 left-0 top-0 z-20 flex w-[408px] max-w-[92vw] flex-col border-r border-line bg-surface shadow-e2 transition-transform duration-200 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -426,7 +598,7 @@ export function EmberReachApp() {
           type="button"
           onClick={() => setSidebarOpen((v) => !v)}
           aria-label={sidebarOpen ? "Collapse side panel" : "Expand side panel"}
-          className="gmaps-shadow absolute -right-6 top-1/2 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-slate-200 bg-white text-[#5f6368] hover:bg-slate-50 hover:text-[#202124] dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#9aa0a6] dark:hover:bg-[#303134] dark:hover:text-[#e8eaed]"
+          className="er-float absolute -right-6 top-1/2 z-20 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border-l-0 text-fg-3 transition hover:bg-surface-1 hover:text-fg-1"
         >
           {sidebarOpen ? (
             <ChevronLeft className="h-4 w-4" />
@@ -438,423 +610,252 @@ export function EmberReachApp() {
         {selectedPlace ? (
           <PlaceDetailView
             place={selectedPlace}
-            originA={originA}
-            originB={originB}
+            customThemes={customThemes}
+            origins={validOrigins}
+            theme={theme}
             isSaved={savedIds.includes(selectedPlace.id)}
             onBack={() => setSelectedPlaceId(null)}
             onToggleSave={() => toggleSavePlace(selectedPlace.id)}
+            onNotify={showToast}
           />
         ) : (
           <>
-            {/* Top Search Bar Area (Google Maps Omnibox Style) */}
-            <div className="border-b border-slate-200 px-3.5 pb-3 pt-3.5 dark:border-[#3c4043]">
-              {/* Brand Micro-Header */}
-              <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-orange-500 to-amber-500 text-white shadow-sm">
-                    <Flame className="h-3.5 w-3.5" />
-                  </span>
-                  <span className="text-sm font-bold tracking-tight text-[#202124] dark:text-[#e8eaed]">
-                    EmberReach
-                  </span>
-                  <span className="rounded-full bg-orange-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-orange-700 ring-1 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30">
-                    muse-ember-1.0
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowTravelControls((v) => !v)}
-                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                    showTravelControls
-                      ? "bg-[#e8f0fe] text-[#1a73e8] dark:bg-[#8ab4f8]/20 dark:text-[#8ab4f8]"
-                      : "bg-slate-100 text-[#3c4043] hover:bg-slate-200 dark:bg-[#303134] dark:text-[#e8eaed] dark:hover:bg-[#3c4043]"
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  {showTravelControls ? "Hide options" : "Reach & filters"}
-                </button>
-              </div>
+            <ReachBar
+              query={query}
+              onQueryChange={setQuery}
+              customThemes={customThemes}
+              onCustomThemesChange={setCustomThemes}
+              presets={DEMO_PRESETS}
+              onApplyPreset={applyPreset}
+              origins={origins}
+              missingOriginIds={missingIds}
+              onChangeOrigins={handleOriginsChange}
+              placing={placing}
+              onArmPlacing={setPlacing}
+              onSubmitSearch={() => runSearch()}
+              isRunning={isRunning}
+              theme={theme}
+              currentPlaces={analyzedPlaces}
+              onSelectVenueDirect={handleSelectPlace}
+            />
 
-              {/* Google Maps–Style Rounded Search Input */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runSearch();
-                }}
-                className="gmaps-shadow flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3.5 py-2 focus-within:border-[#1a73e8] dark:border-[#3c4043] dark:bg-[#303134] dark:focus-within:border-[#8ab4f8]"
-              >
-                <Search className="h-4 w-4 shrink-0 text-[#5f6368] dark:text-[#9aa0a6]" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Describe vibe, Wi-Fi, patio, noise…"
-                  className="min-w-0 flex-1 bg-transparent text-xs text-[#202124] placeholder-[#80868b] focus:outline-none dark:text-[#e8eaed] dark:placeholder-[#9aa0a6]"
-                />
-                {query && (
-                  <button
-                    type="button"
-                    onClick={() => setQuery("")}
-                    className="rounded-full p-0.5 text-[#5f6368] hover:bg-slate-100 dark:text-[#9aa0a6] dark:hover:bg-[#3c4043]"
-                    aria-label="Clear search"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-                <button
-                  type="submit"
-                  disabled={isRunning}
-                  className="flex shrink-0 items-center gap-1 rounded-full bg-[#1a73e8] px-3 py-1 text-xs font-semibold text-white transition hover:bg-[#1765cc] disabled:opacity-60 dark:bg-[#8ab4f8] dark:text-[#202124] dark:hover:bg-[#aecbfa]"
-                >
-                  {isRunning ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    "Go"
-                  )}
-                </button>
-              </form>
-
-              {/* Compact Reachability Summary Strip */}
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActivePlacementPin("A");
-                    setShowTravelControls(true);
+            {/* 2px Non-Shifting Progress Bar */}
+            <div className="h-[2px] w-full shrink-0 overflow-hidden bg-transparent">
+              {isRunning && (
+                <div
+                  className="h-full bg-primary transition-all duration-300"
+                  style={{
+                    width:
+                      phase === "reach"
+                        ? "25%"
+                        : phase === "triage"
+                          ? "65%"
+                          : "92%",
                   }}
-                  className="flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 font-medium text-[#c5221f] hover:bg-red-100 dark:border-[#f28b82]/30 dark:bg-[#f28b82]/15 dark:text-[#f28b82] dark:hover:bg-[#f28b82]/25"
-                >
-                  <span className="font-bold">A</span>
-                  <span className="max-w-[115px] truncate">{originA.label}</span>
-                  <span>
-                    · {originA.minutes}m {modeLabel(originA.mode)}
-                  </span>
-                </button>
-
-                {originB ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActivePlacementPin("B");
-                      setShowTravelControls(true);
-                    }}
-                    className="flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-medium text-[#1967d2] hover:bg-blue-100 dark:border-[#8ab4f8]/30 dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8] dark:hover:bg-[#8ab4f8]/25"
-                  >
-                    <span className="font-bold">B</span>
-                    <span className="max-w-[95px] truncate">{originB.label}</span>
-                    <span>· {originB.minutes}m</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={toggleOriginB}
-                    className="flex items-center gap-1 rounded-full border border-dashed border-slate-300 px-2.5 py-0.5 font-medium text-[#5f6368] hover:border-[#1a73e8] hover:text-[#1a73e8] dark:border-[#5f6368] dark:text-[#9aa0a6] dark:hover:border-[#8ab4f8] dark:hover:text-[#8ab4f8]"
-                  >
-                    <Users className="h-3 w-3" />+ 2-Person Overlap
-                  </button>
-                )}
-              </div>
-
-              {/* Collapsible Reachability, Custom Themes & Data Controls */}
-              {showTravelControls && (
-                <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-[#f8f9fa] p-3 text-xs dark:border-[#3c4043] dark:bg-[#17181b]">
-                  {/* Origin A Controls */}
-                  <div className="space-y-1.5 rounded-lg border border-red-200/80 bg-white p-2 dark:border-[#f28b82]/30 dark:bg-[#28292c]">
-                    <div className="flex items-center justify-between">
-                      <button
-                        type="button"
-                        onClick={() => setActivePlacementPin("A")}
-                        className="flex items-center gap-1.5 font-semibold text-[#c5221f] dark:text-[#f28b82]"
-                      >
-                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#ea4335] text-[10px] font-bold text-white">
-                          A
-                        </span>
-                        <span className="truncate">{originA.label}</span>
-                      </button>
-                      <label className="flex cursor-pointer items-center gap-1 text-[10px] text-[#5f6368] dark:text-[#9aa0a6]">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(originA.reverse)}
-                          onChange={(e) =>
-                            setOriginA({ ...originA, reverse: e.target.checked })
-                          }
-                          className="accent-[#1a73e8]"
-                        />
-                        Inbound
-                      </label>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-[#17181b]">
-                        {TRAVEL_MODES.map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => setOriginA({ ...originA, mode: m.id })}
-                            className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                              originA.mode === m.id
-                                ? "bg-white text-[#1a73e8] shadow-sm dark:bg-[#35363a] dark:text-[#8ab4f8]"
-                                : "text-[#5f6368] hover:text-[#202124] dark:text-[#9aa0a6] dark:hover:text-[#e8eaed]"
-                            }`}
-                          >
-                            {m.icon}
-                            {m.label}
-                          </button>
-                        ))}
-                      </div>
-                      <input
-                        type="range"
-                        min={5}
-                        max={30}
-                        value={originA.minutes}
-                        onChange={(e) =>
-                          setOriginA({ ...originA, minutes: Number(e.target.value) })
-                        }
-                        className="flex-1 accent-[#ea4335]"
-                      />
-                      <span className="w-8 text-right font-mono font-semibold text-[#202124] dark:text-[#e8eaed]">
-                        {originA.minutes}m
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Origin B Controls */}
-                  {originB && (
-                    <div className="space-y-1.5 rounded-lg border border-blue-200/80 bg-white p-2 dark:border-[#8ab4f8]/30 dark:bg-[#28292c]">
-                      <div className="flex items-center justify-between">
-                        <button
-                          type="button"
-                          onClick={() => setActivePlacementPin("B")}
-                          className="flex items-center gap-1.5 font-semibold text-[#1967d2] dark:text-[#8ab4f8]"
-                        >
-                          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#1a73e8] text-[10px] font-bold text-white">
-                            B
-                          </span>
-                          <span className="truncate">{originB.label}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={toggleOriginB}
-                          className="flex items-center gap-0.5 text-[10px] text-[#5f6368] hover:text-red-500 dark:text-[#9aa0a6]"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                          Remove
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-[#17181b]">
-                          {TRAVEL_MODES.map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => setOriginB({ ...originB, mode: m.id })}
-                              className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                                originB.mode === m.id
-                                  ? "bg-white text-[#1a73e8] shadow-sm dark:bg-[#35363a] dark:text-[#8ab4f8]"
-                                  : "text-[#5f6368] hover:text-[#202124] dark:text-[#9aa0a6] dark:hover:text-[#e8eaed]"
-                              }`}
-                            >
-                              {m.icon}
-                              {m.label}
-                            </button>
-                          ))}
-                        </div>
-                        <input
-                          type="range"
-                          min={5}
-                          max={30}
-                          value={originB.minutes}
-                          onChange={(e) =>
-                            setOriginB({ ...originB, minutes: Number(e.target.value) })
-                          }
-                          className="flex-1 accent-[#1a73e8]"
-                        />
-                        <span className="w-8 text-right font-mono font-semibold text-[#202124] dark:text-[#e8eaed]">
-                          {originB.minutes}m
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Custom Theme Chips */}
-                  <div>
-                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6]">
-                      Custom Ember Themes
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1">
-                      {customThemes.map((t) => (
-                        <span
-                          key={t}
-                          className="flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#202124] ring-1 ring-slate-300 dark:bg-[#28292c] dark:text-[#e8eaed] dark:ring-[#4a4d51]"
-                        >
-                          {t}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCustomThemes((prev) => prev.filter((x) => x !== t))
-                            }
-                            className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </span>
-                      ))}
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={newThemeDraft}
-                          onChange={(e) => setNewThemeDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              addCustomTheme();
-                            }
-                          }}
-                          placeholder="+ theme"
-                          className="w-24 rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[11px] text-[#202124] focus:border-[#1a73e8] focus:outline-none dark:border-[#5f6368] dark:bg-[#28292c] dark:text-[#e8eaed] dark:focus:border-[#8ab4f8]"
-                        />
-                        <button
-                          type="button"
-                          onClick={addCustomTheme}
-                          className="rounded-full bg-slate-200 p-0.5 text-[#3c4043] hover:bg-slate-300 dark:bg-[#35363a] dark:text-[#e8eaed] dark:hover:bg-[#4a4d51]"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Places Source + Vision/Cache Toggles */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2 text-[11px] dark:border-[#3c4043]">
-                    <div className="flex items-center gap-1">
-                      <Layers className="h-3.5 w-3.5 text-[#5f6368] dark:text-[#9aa0a6]" />
-                      <select
-                        value={dataSource}
-                        onChange={(e) =>
-                          setDataSource(e.target.value as DataSourceMode)
-                        }
-                        className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-[#202124] dark:border-[#5f6368] dark:bg-[#28292c] dark:text-[#e8eaed]"
-                      >
-                        <option value="sf-curated">SF Showcase (33)</option>
-                        <option value="google-live">
-                          Live Google Places {config?.hasGooglePlacesKey ? "✓" : ""}
-                        </option>
-                        <option value="osm-live">Live OpenStreetMap</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-[#3c4043] dark:text-[#bdc1c6]">
-                      <label className="flex cursor-pointer items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={includeVision}
-                          onChange={(e) => setIncludeVision(e.target.checked)}
-                          className="accent-[#1a73e8]"
-                        />
-                        <Eye className="h-3.5 w-3.5 text-orange-600 dark:text-orange-400" />
-                        Vision
-                      </label>
-                      <label className="flex cursor-pointer items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={useLocalCache}
-                          onChange={(e) => setUseLocalCache(e.target.checked)}
-                          className="accent-emerald-600"
-                        />
-                        <HardDrive className="h-3.5 w-3.5 text-emerald-600 dark:text-[#81c995]" />
-                        Cache
-                      </label>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowTravelControls(false);
-                      runSearch();
-                    }}
-                    disabled={isRunning}
-                    className="w-full rounded-full bg-[#1a73e8] py-1.5 text-xs font-semibold text-white transition hover:bg-[#1765cc] dark:bg-[#8ab4f8] dark:text-[#202124] dark:hover:bg-[#aecbfa]"
-                  >
-                    Apply & Search Area
-                  </button>
-                </div>
-              )}
-
-              {/* Live Streaming Progress / Error */}
-              {statusMessage && (
-                <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[#e8f0fe] px-3 py-2 text-[11px] font-medium text-[#1967d2] dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]">
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  <span>{statusMessage}</span>
-                </div>
-              )}
-              {errorMsg && (
-                <div className="mt-2.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#c5221f] dark:border-[#f28b82]/30 dark:bg-[#f28b82]/15 dark:text-[#f28b82]">
-                  {errorMsg}
-                </div>
+                />
               )}
             </div>
 
-            {/* Scrollable Results List */}
+            {/* Scrollable Body */}
             <div className="flex-1 overflow-y-auto">
-              {/* Stage-3 Ember Decision Brief */}
+              {errorMsg && (
+                <div className="mx-4 mt-3 rounded-xl bg-surface-1 px-4 py-3 text-[13px] text-bad">
+                  {errorMsg}
+                </div>
+              )}
+
+              {/* Partial-Overlap Recovery Callout */}
+              {isPartialOverlap && missingIds.length > 0 && (
+                <div className="mx-4 mt-3 rounded-xl border border-warn/40 bg-surface-1 p-3.5 text-[13px]">
+                  <div className="font-medium text-fg-1">
+                    {isochrone?.includedOriginIds.join(", ")} overlap ·{" "}
+                    {missingIds.join(", ")} can&apos;t reach it yet
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => extendMissingOrigins(10)}
+                      className="h-8 rounded-full bg-primary-tint px-3 text-[13px] font-medium text-on-primary-tint"
+                    >
+                      Give {missingIds.join(", ")} +10 min
+                    </button>
+                    <button
+                      type="button"
+                      onClick={switchMissingToBike}
+                      className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
+                    >
+                      Faster mode for {missingIds.join(", ")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={removeMissingOrigins}
+                      className="h-8 rounded-full px-2.5 text-[13px] font-medium text-fg-3 hover:bg-surface-2 hover:text-fg-1"
+                    >
+                      Search without {missingIds.join(", ")}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Decision Brief Card */}
               {synthesis && (
-                <div className="border-b border-slate-200 bg-gradient-to-r from-orange-50/90 via-amber-50/50 to-white px-4 py-3 dark:border-[#3c4043] dark:from-orange-500/12 dark:via-amber-500/6 dark:to-[#202124]">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-orange-700 dark:text-orange-300">
-                      <Sparkles className="h-3 w-3" />
-                      Ember Decision Brief
+                <div className="mx-4 mt-3 rounded-xl bg-surface-1 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ember-fg">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>Muse Ember</span>
                     </span>
                     {runMode === "preview-no-key" && (
-                      <button
-                        type="button"
-                        onClick={() => setShowKeyModal(true)}
-                        className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-200 dark:bg-amber-500/20 dark:text-amber-300"
-                      >
-                        Preview · Add Key
-                      </button>
+                      <span className="text-xs text-fg-3">Sample ranking</span>
                     )}
                   </div>
-                  <div className="mt-1 text-sm font-semibold text-[#202124] dark:text-[#e8eaed]">
+
+                  <h2 className="mt-1 text-base font-medium leading-6 text-fg-1">
                     {synthesis.headline}
-                  </div>
-                  <p className="mt-0.5 text-xs leading-relaxed text-[#3c4043] dark:text-[#bdc1c6]">
+                  </h2>
+                  <p className="mt-1 line-clamp-3 text-[13px] leading-[18px] text-fg-2">
                     {synthesis.comparisonNote}
                   </p>
+
                   {synthesis.meetupTip && (
-                    <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-500/15 dark:text-[#81c995] dark:ring-emerald-500/30">
-                      {synthesis.meetupTip}
+                    <div className="mt-2 flex items-start gap-2 text-[13px] leading-[18px] text-fg-2">
+                      <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-zone" />
+                      <span>{synthesis.meetupTip}</span>
                     </div>
+                  )}
+
+                  {isNoOverlap && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => extendMissingOrigins(10)}
+                        className="h-8 rounded-full bg-primary-tint px-3 text-[13px] font-medium text-on-primary-tint"
+                      >
+                        +10 min everyone
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next: OriginPin[] = origins.map((o) => ({
+                            ...o,
+                            mode: "bicycle",
+                          }));
+                          setOrigins(next);
+                          runSearch({ origins: next });
+                        }}
+                        className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
+                      >
+                        Everyone by bike
+                      </button>
+                    </div>
+                  )}
+
+                  {synthesis.topPickId && (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPlace(synthesis.topPickId)}
+                      className="mt-2.5 text-[13px] font-medium text-primary hover:underline"
+                    >
+                      See top pick →
+                    </button>
                   )}
                 </div>
               )}
 
-              {/* Results Header & Theme Filter Chips */}
-              {analyzedPlaces.length > 0 && (
-                <div className="sticky top-0 z-10 border-b border-slate-200 bg-white/95 px-4 py-2.5 backdrop-blur-sm dark:border-[#3c4043] dark:bg-[#202124]/95">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-[#202124] dark:text-[#e8eaed]">
-                      {visiblePlaces.length} reachable places
+              {/* Results Header & Compact Consumer Receipt Popover */}
+              <div className="sticky top-0 z-10 bg-surface/95 px-4 pb-2.5 pt-3 backdrop-blur-xs">
+                <div className="relative flex items-center justify-between text-[13px] text-fg-3">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>
+                      {isRunning && statusMessage
+                        ? statusMessage
+                        : analyzedPlaces.length > 0
+                          ? `${visiblePlaces.length} places · ranked by Muse Ember`
+                          : "Reachable places"}
                     </span>
-                    <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
-                      Ranked by Muse Ember
-                    </span>
-                  </div>
-                  <div className="mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
-                    {["All", ...availableThemes].map((themeChip) => (
+                    {budget && !isRunning && (
                       <button
-                        key={themeChip}
                         type="button"
-                        onClick={() => setActiveGlobalTheme(themeChip)}
-                        className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                          activeGlobalTheme === themeChip
-                            ? "bg-[#202124] text-white dark:bg-[#e8eaed] dark:text-[#202124]"
-                            : "border border-slate-300 bg-white text-[#3c4043] hover:bg-slate-100 dark:border-[#5f6368] dark:bg-[#28292c] dark:text-[#e8eaed] dark:hover:bg-[#35363a]"
-                        }`}
+                        onClick={() => setShowReceiptInfo((v) => !v)}
+                        aria-label="About this Muse Ember search"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-fg-3 hover:bg-surface-2 hover:text-fg-1"
                       >
-                        {themeChip}
+                        <Info className="h-3.5 w-3.5" />
                       </button>
-                    ))}
+                    )}
+                  </span>
+
+                  {showReceiptInfo && budget && (
+                    <div className="er-float absolute left-0 top-8 z-30 w-72 rounded-xl p-3 text-xs shadow-e3">
+                      <div className="flex items-center justify-between font-medium text-fg-1">
+                        <span>Muse Ember summary</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowReceiptInfo(false)}
+                          className="text-fg-3 hover:text-fg-1"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="mt-2 space-y-1 text-fg-2 tabular-nums">
+                        <div>
+                          Reviewed {analyzedPlaces.length} places
+                          {totalPhotosAnalyzed > 0
+                            ? ` and ${totalPhotosAnalyzed} photos`
+                            : ""}
+                        </div>
+                        <div>
+                          Prompt cache: {budget.cacheHitPct.toFixed(0)}% ·
+                          Estimated compute:{" "}
+                          <strong className="font-mono text-fg-1">
+                            {formatUsd(budget.runCostUsd)}
+                          </strong>
+                        </div>
+                        <div className="text-fg-3">
+                          Cumulative: {formatUsd(budget.cumulativeSpendUsd)} / $10.00
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {analyzedPlaces.length > 0 && (
+                  <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+                    {filterChips.map((chip) => {
+                      const active = activeFilter === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setActiveFilter(chip.id)}
+                          className={`h-8 shrink-0 rounded-full px-3 text-[13px] font-medium tabular-nums transition ${
+                            active
+                              ? "bg-primary-tint text-on-primary-tint"
+                              : "border border-outline bg-surface text-fg-2 hover:bg-surface-1"
+                          }`}
+                        >
+                          {chip.label}
+                          {chip.count != null ? ` ${chip.count}` : ""}
+                        </button>
+                      );
+                    })}
                   </div>
+                )}
+              </div>
+
+              {/* Skeleton cards during initial load */}
+              {isRunning && analyzedPlaces.length === 0 && (
+                <div className="space-y-4 px-4 py-2">
+                  {[0, 1, 2, 3].map((k) => (
+                    <div key={k} className="flex gap-3 py-2">
+                      <div className="flex-1 space-y-2">
+                        <div className="h-4 w-3/5 animate-pulse rounded bg-surface-2" />
+                        <div className="h-3.5 w-2/5 animate-pulse rounded bg-surface-2" />
+                        <div className="h-3.5 w-full animate-pulse rounded bg-surface-2" />
+                      </div>
+                      <div className="h-[84px] w-[84px] shrink-0 animate-pulse rounded-lg bg-surface-2" />
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -864,22 +865,54 @@ export function EmberReachApp() {
                   <PlaceCard
                     key={place.id}
                     place={place}
-                    isSelected={place.id === selectedPlaceId}
+                    isHovered={place.id === hoveredPlaceId}
                     isSaved={savedIds.includes(place.id)}
                     isTopPick={place.id === synthesis?.topPickId}
-                    originA={originA}
-                    originB={originB}
+                    origins={validOrigins}
+                    theme={theme}
+                    stale={stale}
                     onSelect={() => handleSelectPlace(place.id)}
+                    onHover={(h) => setHoveredPlaceId(h ? place.id : null)}
                     onToggleSave={() => toggleSavePlace(place.id)}
                   />
                 ))}
               </div>
 
-              {!isRunning && analyzedPlaces.length === 0 && rawPlaces.length === 0 && (
-                <div className="px-6 py-12 text-center text-xs text-[#5f6368] dark:text-[#9aa0a6]">
-                  <MapPin className="mx-auto mb-2 h-6 w-6 text-slate-400" />
-                  Pick a scenario pill at the top or click anywhere on the map to
-                  explore network-aware places.
+              {/* Clean Consumer Empty State (Zero Dev Jargon) */}
+              {!isRunning && analyzedPlaces.length === 0 && !isNoOverlap && (
+                <div className="px-6 py-10 text-center text-[13px] text-fg-3">
+                  <MapPin className="mx-auto mb-2 h-6 w-6 text-fg-off" />
+                  <p>No places match here yet.</p>
+                  <div className="mt-3 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => extendMissingOrigins(5)}
+                      className="h-8 rounded-full bg-primary-tint px-3 text-[13px] font-medium text-on-primary-tint"
+                    >
+                      +5 min travel time
+                    </button>
+                    {customThemes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomThemes([]);
+                          runSearch({ customThemes: [] });
+                        }}
+                        className="h-8 rounded-full border border-outline px-3 text-[13px] font-medium text-fg-2 hover:bg-surface-1"
+                      >
+                        Clear must-haves
+                      </button>
+                    )}
+                    {!config?.hasGooglePlacesKey && (
+                      <button
+                        type="button"
+                        onClick={() => applyPreset(DEMO_PRESETS[0])}
+                        className="h-8 rounded-full border border-outline px-3 text-[13px] font-medium text-fg-2 hover:bg-surface-1"
+                      >
+                        Back to San Francisco
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -887,128 +920,176 @@ export function EmberReachApp() {
         )}
       </aside>
 
-      {/* Top Floating Google Maps Category / Preset Pills Row */}
-      <div
-        className="pointer-events-none absolute right-4 top-3.5 z-20 flex items-center justify-between gap-3 transition-all duration-300"
-        style={{ left: sidebarOpen ? "426px" : "18px" }}
+      {/* Map Stage beside the Sheet */}
+      <main
+        className="er-stage isolate absolute bottom-0 right-0 top-0 transition-[left] duration-200"
+        style={{ left: sidebarOpen ? "408px" : "0px" }}
       >
-        {/* Preset Scenario Pills */}
-        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto py-0.5">
-          {DEMO_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => applyPreset(preset)}
-              className={`gmaps-shadow shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                activePresetId === preset.id
-                  ? "bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124]"
-                  : "bg-white text-[#202124] hover:bg-slate-50 dark:border dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
-              }`}
-              title={preset.subtitle}
-            >
-              {preset.title}
-            </button>
-          ))}
+        <MapView
+          origins={validOrigins}
+          isochrone={isochrone}
+          places={mapPlaces}
+          selectedPlaceId={selectedPlaceId}
+          hoveredPlaceId={hoveredPlaceId}
+          topPickId={synthesis?.topPickId ?? null}
+          finalistIds={finalistIds}
+          placing={placing}
+          stale={stale}
+          isRunning={isRunning}
+          theme={theme}
+          devMode={devMode}
+          onMapClick={handleMapClick}
+          onSelectPlace={handleSelectPlace}
+          onHoverPlace={setHoveredPlaceId}
+          onSearchArea={() => runSearch()}
+          onCancelPlacing={() => setPlacing(null)}
+        />
+
+        {/* Top Scenario Rail */}
+        <div
+          className="pointer-events-none absolute left-4 right-[124px] top-2 z-10 overflow-hidden py-1.5"
+          style={{
+            maskImage:
+              "linear-gradient(to right, black calc(100% - 24px), transparent 100%)",
+            WebkitMaskImage:
+              "linear-gradient(to right, black calc(100% - 24px), transparent 100%)",
+          }}
+        >
+          <div className="no-scrollbar pointer-events-auto flex items-center gap-2 overflow-x-auto pr-6">
+            {DEMO_PRESETS.map((preset) => {
+              const active = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  title={preset.subtitle}
+                  className={`flex h-9 shrink-0 items-center rounded-full px-3.5 text-[13px] font-medium transition ${
+                    active
+                      ? "bg-primary text-on-primary shadow-e2"
+                      : "er-float text-fg-1 hover:bg-surface-1"
+                  }`}
+                >
+                  {preset.chipLabel || preset.title}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Top-Right Floating Utility Pills */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-2">
-          {/* Synchronized Light / Dark Google Maps Mode Toggle */}
+        {/* Top-Right Controls: Theme Toggle Only (Settings only when ?dev=1) */}
+        <div className="pointer-events-none absolute right-4 top-3 z-20 flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
-            className="gmaps-shadow flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-medium text-[#202124] transition hover:bg-slate-50 dark:border dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
-            title="Switch between Google Maps Light and Dark mode"
+            onClick={() => updateTheme(theme === "light" ? "dark" : "light")}
+            aria-label={
+              theme === "light" ? "Switch to dark mode" : "Switch to light mode"
+            }
+            title={theme === "light" ? "Dark mode" : "Light mode"}
+            className="er-float pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full text-fg-2 transition hover:bg-surface-1 hover:text-fg-1"
           >
             {theme === "light" ? (
-              <>
-                <Moon className="h-3.5 w-3.5 text-[#5f6368]" />
-                <span className="hidden md:inline">Dark</span>
-              </>
+              <Moon className="h-4.5 w-4.5" />
             ) : (
-              <>
-                <Sun className="h-3.5 w-3.5 text-[#fdd663]" />
-                <span className="hidden md:inline">Light</span>
-              </>
+              <Sun className="h-4.5 w-4.5 text-star" />
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowSavedOnly((v) => !v);
-              setSidebarOpen(true);
-            }}
-            className={`gmaps-shadow flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${
-              showSavedOnly
-                ? "bg-[#1a73e8] text-white dark:bg-[#8ab4f8] dark:text-[#202124]"
-                : "bg-white text-[#202124] hover:bg-slate-50 dark:border dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
-            }`}
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-            <span>Saved ({savedIds.length})</span>
-          </button>
+          {devMode && (
+            <div className="pointer-events-auto relative">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((v) => !v)}
+                aria-label="Open developer settings"
+                title="Developer settings"
+                className="er-float relative flex h-10 w-10 items-center justify-center rounded-full text-fg-2 transition hover:bg-surface-1 hover:text-fg-1"
+              >
+                <SlidersHorizontal className="h-4.5 w-4.5" />
+                <span
+                  className={`absolute right-2 top-2 h-2 w-2 rounded-full ring-2 ring-surface ${
+                    hasActiveKey ? "bg-good" : "bg-warn"
+                  }`}
+                />
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setShowKeyModal(true)}
-            className={`gmaps-shadow flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-              hasActiveKey
-                ? "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-[#81c995] dark:text-[#202124] dark:hover:bg-[#a8dab5]"
-                : "bg-white text-amber-800 ring-1 ring-amber-300 hover:bg-amber-50 dark:bg-[#202124] dark:text-[#fdd663] dark:ring-amber-500/40"
-            }`}
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">
-              {hasActiveKey ? "Live Muse Ember" : "Add Meta API Key"}
-            </span>
-          </button>
+              <SettingsMenu
+                open={settingsOpen}
+                onClose={() => setSettingsOpen(false)}
+                theme={theme}
+                onThemeChange={updateTheme}
+                hasActiveKey={hasActiveKey}
+                hasGooglePlacesKey={Boolean(config?.hasGooglePlacesKey)}
+                dataSource={dataSource}
+                onDataSourceChange={(src) => {
+                  setDataSource(src);
+                  setSettingsOpen(false);
+                  runSearch({ dataSource: src });
+                }}
+                includeVision={includeVision}
+                onIncludeVisionChange={setIncludeVision}
+                useLocalCache={useLocalCache}
+                onUseLocalCacheChange={setUseLocalCache}
+                onOpenApiKeyModal={() => setShowKeyModal(true)}
+              />
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* Bottom-Right Floating $10 Budget Ledger */}
-      <div className="pointer-events-none absolute bottom-5 right-14 z-20">
-        <BudgetLedger
-          budget={budget}
-          cumulativeFallbackUsd={config?.cumulativeSpendUsd ?? 0}
-          mode={runMode}
-        />
-      </div>
+        {/* Full Budget Ledger Pill (shown in ?dev=1 mode) */}
+        {devMode && (
+          <div className="pointer-events-none absolute bottom-10 right-16 z-20">
+            <BudgetLedger
+              budget={budget}
+              cumulativeFallbackUsd={config?.cumulativeSpendUsd ?? 0}
+              mode={runMode}
+              onOpenApiKey={() => setShowKeyModal(true)}
+            />
+          </div>
+        )}
+      </main>
 
-      {/* Runtime MODEL_API_KEY Modal */}
-      {showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="gmaps-shadow-lg w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-[#202124] dark:border-[#3c4043] dark:bg-[#202124] dark:text-[#e8eaed]">
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2">
+          <div className="rounded-full bg-fg-1 px-4 py-2 text-[13px] font-medium text-surface shadow-e3">
+            {toastMsg}
+          </div>
+        </div>
+      )}
+
+      {/* Developer API Key Override Modal (?dev=1 only) */}
+      {devMode && showKeyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[--er-scrim] p-4 backdrop-blur-xs">
+          <div className="er-float w-full max-w-md rounded-2xl p-5 shadow-e3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold">
-                Meta Model API Key (muse-ember-1.0)
+              <h2 className="text-base font-medium text-fg-1">
+                Meta Model API key
               </h2>
               <button
                 type="button"
                 onClick={() => setShowKeyModal(false)}
-                className="rounded-full p-1 text-[#5f6368] hover:bg-slate-100 dark:text-[#9aa0a6] dark:hover:bg-[#303134]"
+                aria-label="Close modal"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-fg-3 hover:bg-surface-2 hover:text-fg-1"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#5f6368] dark:text-[#9aa0a6]">
-              {config?.hasModelApiKey
-                ? "MODEL_API_KEY is loaded from .env.local. You can optionally override it for this browser session below."
-                : "Paste your Meta Model API key here for this browser session (memory only), or paste it into .env.local and restart the dev server."}
+            <p className="mt-2 text-[13px] leading-5 text-fg-3">
+              Override MODEL_API_KEY for this browser session (memory only).
             </p>
             <input
               type="password"
               value={apiKeyInput}
               onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder="Paste Meta Model API key..."
-              className="mt-3 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-[#202124] focus:border-[#1a73e8] focus:outline-none dark:border-[#5f6368] dark:bg-[#303134] dark:text-[#e8eaed] dark:focus:border-[#8ab4f8]"
+              placeholder="Paste Meta Model API key…"
+              className="mt-3 h-10 w-full rounded-lg border border-outline bg-surface-1 px-3 font-mono text-[13px] text-fg-1 placeholder:text-fg-off focus:border-primary focus:outline-none"
             />
             <div className="mt-4 flex justify-end gap-2">
               {apiKeyInput && (
                 <button
                   type="button"
                   onClick={() => setApiKeyInput("")}
-                  className="rounded-full border border-slate-300 px-3.5 py-1.5 text-xs font-medium text-[#3c4043] hover:bg-slate-100 dark:border-[#5f6368] dark:text-[#e8eaed] dark:hover:bg-[#303134]"
+                  className="h-9 rounded-full px-3.5 text-[13px] font-medium text-fg-2 hover:bg-surface-2"
                 >
                   Clear
                 </button>
@@ -1019,9 +1100,9 @@ export function EmberReachApp() {
                   setShowKeyModal(false);
                   runSearch();
                 }}
-                className="rounded-full bg-[#1a73e8] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#1765cc] dark:bg-[#8ab4f8] dark:text-[#202124] dark:hover:bg-[#aecbfa]"
+                className="h-9 rounded-full bg-primary px-4 text-[13px] font-medium text-on-primary transition hover:bg-primary-hover"
               >
-                Save & Run Live Ember
+                Save & search
               </button>
             </div>
           </div>

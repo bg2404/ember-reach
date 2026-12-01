@@ -1,13 +1,23 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import { Layers } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AnalyzedPlace,
   IsochroneResponse,
   OriginPin,
   Place,
 } from "@/lib/types";
+import {
+  createOriginEl,
+  createPlacePinEl,
+  declutterLabels,
+  getContourPaint,
+  getSharedZonePaint,
+  isAnalyzedPlace,
+  pinTier,
+  setPinState,
+} from "@/lib/maps/map-overlays";
+import { MapChrome } from "@/components/MapChrome";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 declare global {
@@ -18,20 +28,28 @@ declare global {
   }
 }
 
-interface GoogleMapCanvasProps {
-  apiKey: string;
-  originA: OriginPin;
-  originB: OriginPin | null;
+export interface SharedMapProps {
+  origins: OriginPin[];
   isochrone: IsochroneResponse | null;
   places: Array<Place | AnalyzedPlace>;
   selectedPlaceId: string | null;
+  hoveredPlaceId: string | null;
   topPickId: string | null;
-  activePlacementPin: "A" | "B";
-  sidebarOpen: boolean;
+  finalistIds: string[];
+  placing: string | null;
+  stale: boolean;
+  isRunning: boolean;
   theme: "light" | "dark";
-  onThemeChange: (next: "light" | "dark") => void;
-  onMapClickPin: (lat: number, lng: number) => void;
-  onSelectPlace: (placeId: string) => void;
+  devMode?: boolean;
+  onMapClick: (lat: number, lng: number) => void;
+  onSelectPlace: (id: string) => void;
+  onHoverPlace: (id: string | null) => void;
+  onSearchArea: () => void;
+  onCancelPlacing: () => void;
+}
+
+interface GoogleMapCanvasProps extends SharedMapProps {
+  apiKey: string;
   onAuthError: () => void;
 }
 
@@ -49,7 +67,7 @@ function loadGoogleMapsScript(apiKey: string): Promise<void> {
       if (window.google?.maps?.importLibrary || window.google?.maps?.Map) {
         resolve();
       } else {
-        reject(new Error("Google Maps loaded without maps namespace"));
+        reject(new Error("Google Maps namespace missing"));
       }
     };
 
@@ -78,27 +96,33 @@ function loadGoogleMapsScript(apiKey: string): Promise<void> {
   return googleScriptPromise;
 }
 
-function isAnalyzed(p: Place | AnalyzedPlace): p is AnalyzedPlace {
-  return typeof (p as AnalyzedPlace).matchScore === "number";
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 function createHtmlOverlay(
   maps: any,
   map: any,
   lat: number,
   lng: number,
   el: HTMLElement,
-  anchor: "bottom" | "left"
+  anchor: "center" | "bottom" | "left",
+  offsetPx?: { x: number; y: number }
 ) {
   class CustomOverlay extends maps.OverlayView {
+    private curLat = lat;
+    private curLng = lng;
+    private curAnchor = anchor;
+    private ox = offsetPx?.x ?? 0;
+    private oy = offsetPx?.y ?? 0;
+
+    setPosition(
+      nextLat: number,
+      nextLng: number,
+      nextAnchor?: "center" | "bottom" | "left"
+    ) {
+      this.curLat = nextLat;
+      this.curLng = nextLng;
+      if (nextAnchor) this.curAnchor = nextAnchor;
+      this.draw();
+    }
+
     onAdd() {
       const panes = this.getPanes();
       if (panes?.overlayMouseTarget) {
@@ -108,17 +132,23 @@ function createHtmlOverlay(
     draw() {
       const proj = this.getProjection();
       if (!proj) return;
-      const pos = proj.fromLatLngToDivPixel(new maps.LatLng(lat, lng));
+      const pos = proj.fromLatLngToDivPixel(
+        new maps.LatLng(this.curLat, this.curLng)
+      );
       if (!pos) return;
       el.style.position = "absolute";
-      if (anchor === "bottom") {
-        el.style.left = `${pos.x}px`;
-        el.style.top = `${pos.y}px`;
-        el.style.transform = "translate(-50%, -100%)";
-      } else {
-        el.style.left = `${pos.x - 14}px`;
-        el.style.top = `${pos.y}px`;
+      if (this.curAnchor === "bottom") {
+        el.style.left = `${pos.x + this.ox}px`;
+        el.style.top = `${pos.y + this.oy}px`;
+        el.style.transform = "translate(-14px, -100%)";
+      } else if (this.curAnchor === "left") {
+        el.style.left = `${pos.x - 10 + this.ox}px`;
+        el.style.top = `${pos.y + this.oy}px`;
         el.style.transform = "translate(0, -50%)";
+      } else {
+        el.style.left = `${pos.x + this.ox}px`;
+        el.style.top = `${pos.y + this.oy}px`;
+        el.style.transform = "translate(-50%, -50%)";
       }
     }
     onRemove() {
@@ -130,63 +160,101 @@ function createHtmlOverlay(
   return ov;
 }
 
-/**
- * Native Google Maps JavaScript API canvas using Google's official modern
- * ColorScheme.LIGHT and ColorScheme.DARK (re-instantiating the map instance
- * seamlessly on theme switch while preserving viewport center & zoom, as
- * required by Google Maps JS API since colorScheme is init-only).
- */
+const GOOGLE_MAP_TYPES = [
+  { id: "roadmap", label: "Default", isImagery: false },
+  { id: "hybrid", label: "Satellite", isImagery: true },
+];
+
 export function GoogleMapCanvas({
   apiKey,
-  originA,
-  originB,
+  origins,
   isochrone,
   places,
   selectedPlaceId,
+  hoveredPlaceId,
   topPickId,
-  activePlacementPin,
-  sidebarOpen,
+  finalistIds,
+  placing,
+  stale,
+  isRunning,
   theme,
-  onThemeChange,
-  onMapClickPin,
+  devMode,
+  onMapClick,
   onSelectPlace,
+  onHoverPlace,
+  onSearchArea,
+  onCancelPlacing,
   onAuthError,
 }: GoogleMapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<any>(null);
-  const overlaysRef = useRef<any[]>([]);
   const dataLayersRef = useRef<any[]>([]);
+  const originOverlaysRef = useRef<any[]>([]);
+  const placeRegistryRef = useRef<
+    Map<string, { el: HTMLButtonElement; overlay: any }>
+  >(new Map());
+  const firstOrigin = origins[0] ?? { lat: 37.7596, lng: -122.4269 };
   const viewportRef = useRef<{ lat: number; lng: number; zoom: number }>({
-    lat: originA.lat,
-    lng: originA.lng,
+    lat: firstOrigin.lat,
+    lng: firstOrigin.lng,
     zoom: 14,
   });
-  const clickCbRef = useRef(onMapClickPin);
-  clickCbRef.current = onMapClickPin;
-  const sidebarOpenRef = useRef(sidebarOpen);
-  sidebarOpenRef.current = sidebarOpen;
+  const fittedBboxRef = useRef<string>("");
+  const declutterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clickCbRef = useRef(onMapClick);
+  clickCbRef.current = onMapClick;
+  const selectCbRef = useRef(onSelectPlace);
+  selectCbRef.current = onSelectPlace;
+  const hoverCbRef = useRef(onHoverPlace);
+  hoverCbRef.current = onHoverPlace;
 
   const [mapVersion, setMapVersion] = useState(0);
   const [mapType, setMapType] = useState<"roadmap" | "hybrid">("roadmap");
-  const [showLayerMenu, setShowLayerMenu] = useState(false);
 
-  // Initialize (or cleanly re-initialize on theme change for native ColorScheme.LIGHT / DARK)
+  const finalistSet = useMemo(() => new Set(finalistIds), [finalistIds]);
+  const missingSet = useMemo(
+    () => new Set(isochrone?.missingOriginIds ?? []),
+    [isochrone?.missingOriginIds]
+  );
+
+  const scheduleDeclutter = useCallback(() => {
+    if (declutterTimerRef.current) clearTimeout(declutterTimerRef.current);
+    declutterTimerRef.current = setTimeout(() => {
+      declutterLabels(containerRef.current);
+    }, 100);
+  }, []);
+
+  const fitToIsochrone = useCallback((iso: IsochroneResponse | null) => {
+    const map = mapRef.current;
+    if (!map || !iso?.bbox || !window.google?.maps) return;
+    const [minLng, minLat, maxLng, maxLat] = iso.bbox;
+    if (maxLng > minLng && maxLat > minLat) {
+      const bounds = new window.google.maps.LatLngBounds(
+        { lat: minLat, lng: minLng },
+        { lat: maxLat, lng: maxLng }
+      );
+      map.fitBounds(bounds, { top: 72, bottom: 96, left: 64, right: 64 });
+    }
+  }, []);
+
+  // Init / re-init on theme switch for native ColorScheme.LIGHT / DARK
   useEffect(() => {
     let cancelled = false;
-
     window.gm_authFailure = () => {
       if (!cancelled) onAuthError();
     };
 
-    // Preserve current camera before tearing down previous instance
     if (mapRef.current) {
       const c = mapRef.current.getCenter?.();
       const z = mapRef.current.getZoom?.();
       if (c && typeof z === "number") {
         viewportRef.current = { lat: c.lat(), lng: c.lng(), zoom: z };
       }
-      overlaysRef.current.forEach((ov) => ov.setMap(null));
-      overlaysRef.current = [];
+      placeRegistryRef.current.forEach(({ overlay }) => overlay.setMap(null));
+      placeRegistryRef.current.clear();
+      originOverlaysRef.current.forEach((ov) => ov.setMap(null));
+      originOverlaysRef.current = [];
       dataLayersRef.current.forEach((dl) => dl.setMap(null));
       dataLayersRef.current = [];
       mapRef.current = null;
@@ -213,26 +281,15 @@ export function GoogleMapCanvas({
         }
         if (cancelled || !containerRef.current) return;
 
-        // Clear any leftover DOM before mounting fresh map with new colorScheme
         containerRef.current.innerHTML = "";
-
         const map = new GoogleMap(containerRef.current, {
-          center: {
-            lat: viewportRef.current.lat,
-            lng: viewportRef.current.lng,
-          },
+          center: { lat: viewportRef.current.lat, lng: viewportRef.current.lng },
           zoom: viewportRef.current.zoom,
           mapTypeId: mapType,
           colorScheme: colorSchemeValue,
           disableDefaultUI: true,
-          zoomControl: true,
-          zoomControlOptions: {
-            position: window.google.maps.ControlPosition.RIGHT_BOTTOM,
-          },
-          streetViewControl: true,
-          streetViewControlOptions: {
-            position: window.google.maps.ControlPosition.RIGHT_BOTTOM,
-          },
+          zoomControl: false,
+          streetViewControl: false,
           clickableIcons: false,
           gestureHandling: "greedy",
         });
@@ -251,6 +308,7 @@ export function GoogleMapCanvas({
           if (c && typeof z === "number") {
             viewportRef.current = { lat: c.lat(), lng: c.lng(), zoom: z };
           }
+          scheduleDeclutter();
         });
 
         mapRef.current = map;
@@ -266,14 +324,19 @@ export function GoogleMapCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiKey, theme]);
 
-  // Dynamic roadmap <-> satellite switch without recreating map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.setOptions({ draggableCursor: placing ? "crosshair" : null });
+  }, [placing, mapVersion]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     map.setMapTypeId(mapType);
   }, [mapType, mapVersion]);
 
-  // Render Valhalla GeoJSON isochrones onto Google Maps Data layers
+  // Draw all N contour polygons + shared full/partial zone
   useEffect(() => {
     const map = mapRef.current;
     if (!mapVersion || !map || !window.google?.maps) return;
@@ -281,168 +344,156 @@ export function GoogleMapCanvas({
 
     dataLayersRef.current.forEach((dl) => dl.setMap(null));
     dataLayersRef.current = [];
-
     if (!isochrone) return;
 
-    const addPolyLayer = (
+    const isDark = theme === "dark" || mapType === "hybrid";
+    const total = isochrone.contours.length;
+
+    const addPoly = (
       feature: any,
-      fillColor: string,
-      strokeColor: string,
-      fillOpacity: number,
-      strokeWeight: number
+      style: {
+        fillColor: string;
+        fillOpacity: number;
+        strokeColor: string;
+        strokeOpacity: number;
+        strokeWeight: number;
+      }
     ) => {
       const dl = new maps.Data({ map });
       dl.addGeoJson(feature);
-      dl.setStyle({
-        fillColor,
-        fillOpacity,
-        strokeColor,
-        strokeWeight,
-        clickable: false,
-      });
+      dl.setStyle({ ...style, clickable: false });
       dataLayersRef.current.push(dl);
     };
 
-    const isDark = theme === "dark" || mapType === "hybrid";
-    addPolyLayer(
-      isochrone.polygonA,
-      isDark ? "#f28b82" : "#ea4335",
-      isDark ? "#f28b82" : "#ea4335",
-      isDark ? 0.16 : 0.12,
-      2.2
-    );
+    isochrone.contours.forEach((c, idx) => {
+      const paint = getContourPaint({
+        originId: c.originId,
+        index: idx,
+        total,
+        isDark,
+        isExcluded: missingSet.has(c.originId),
+        hasFullOverlap: isochrone.hasFullOverlap,
+      });
+      addPoly(c.zone, paint);
+    });
 
-    if (isochrone.polygonB) {
-      addPolyLayer(
-        isochrone.polygonB,
-        isDark ? "#8ab4f8" : "#1a73e8",
-        isDark ? "#8ab4f8" : "#1a73e8",
-        isDark ? 0.16 : 0.12,
-        2.2
-      );
-      if (isochrone.hasOverlap) {
-        addPolyLayer(
-          isochrone.activeZone,
-          isDark ? "#81c995" : "#188038",
-          isDark ? "#81c995" : "#188038",
-          isDark ? 0.25 : 0.22,
-          3
-        );
+    if (total > 1) {
+      if (isochrone.hasFullOverlap && isochrone.activeZone) {
+        addPoly(isochrone.activeZone, getSharedZonePaint(isDark, false));
+      } else if (isochrone.partialZone) {
+        addPoly(isochrone.partialZone, getSharedZonePaint(isDark, true));
       }
     }
+  }, [mapVersion, isochrone, theme, mapType, missingSet]);
 
-    if (isochrone.bbox) {
-      const [minLng, minLat, maxLng, maxLat] = isochrone.bbox;
-      if (maxLng > minLng && maxLat > minLat) {
-        const bounds = new maps.LatLngBounds(
-          { lat: minLat, lng: minLng },
-          { lat: maxLat, lng: maxLng }
-        );
-        map.fitBounds(bounds, {
-          top: 90,
-          bottom: 110,
-          left: sidebarOpenRef.current ? 440 : 70,
-          right: 80,
-        });
-      }
+  // Bbox-keyed fit (never resets camera on theme/map-type change)
+  useEffect(() => {
+    if (!mapVersion || !isochrone?.bbox) return;
+    const key = isochrone.bbox.map((n) => n.toFixed(4)).join(",");
+    if (key !== fittedBboxRef.current) {
+      fittedBboxRef.current = key;
+      fitToIsochrone(isochrone);
     }
-  }, [mapVersion, isochrone, theme, mapType]);
+  }, [mapVersion, isochrone, fitToIsochrone]);
 
-  // Render Origin A, Origin B & Venue Markers via OverlayView
+  // Render all N origin markers (with radial jitter for co-located people)
   useEffect(() => {
     const map = mapRef.current;
     if (!mapVersion || !map || !window.google?.maps) return;
     const maps = window.google.maps;
 
-    overlaysRef.current.forEach((ov) => ov.setMap(null));
-    overlaysRef.current = [];
+    originOverlaysRef.current.forEach((ov) => ov.setMap(null));
+    originOverlaysRef.current = [];
 
     const isDark = theme === "dark" || mapType === "hybrid";
-    const pillClasses = isDark
-      ? "bg-[#202124]/95 text-[#e8eaed] border-[#3c4043]"
-      : "bg-white/95 text-[#202124] border-slate-200";
-    const haloClass = isDark
-      ? "map-label-halo-dark text-[#e8eaed]"
-      : "map-label-halo text-[#202124]";
+    const coordCounts = new Map<string, number>();
 
-    const addOrigin = (pin: OriginPin, fill: string, stroke: string) => {
-      const el = document.createElement("div");
-      el.className = "pointer-events-none select-none flex flex-col items-center";
-      el.style.zIndex = "28";
-      el.innerHTML = `
-        <div class="relative flex flex-col items-center">
-          <svg width="32" height="40" viewBox="0 0 32 40" fill="none" style="filter: drop-shadow(0 3px 6px rgba(0,0,0,0.4));">
-            <path d="M16 1C7.716 1 1 7.716 1 16C1 26.8 16 39 16 39C16 39 31 26.8 31 16C31 7.716 24.284 1 16 1Z" fill="${fill}" stroke="${stroke}" stroke-width="2"/>
-            <circle cx="16" cy="15.5" r="8.5" fill="white"/>
-          </svg>
-          <span style="position:absolute;top:7px;font-size:11px;font-weight:800;color:${fill};">${pin.id}</span>
-          <div class="mt-0.5 rounded-full px-2 py-0.5 text-[10px] font-semibold shadow border whitespace-nowrap ${pillClasses}">
-            ${escapeHtml(pin.label)}
-          </div>
-        </div>
-      `;
-      overlaysRef.current.push(
-        createHtmlOverlay(maps, map, pin.lat, pin.lng, el, "bottom")
+    origins.forEach((pin, idx) => {
+      const cKey = `${pin.lat.toFixed(4)},${pin.lng.toFixed(4)}`;
+      const seen = coordCounts.get(cKey) ?? 0;
+      coordCounts.set(cKey, seen + 1);
+      const angle = (seen * Math.PI * 2) / 5;
+      const offsetPx =
+        seen > 0
+          ? { x: Math.round(Math.cos(angle) * 14), y: Math.round(Math.sin(angle) * 14) }
+          : undefined;
+
+      const el = createOriginEl(
+        pin,
+        idx,
+        origins.length,
+        isDark,
+        placing === pin.id,
+        missingSet.has(pin.id)
       );
-    };
+      originOverlaysRef.current.push(
+        createHtmlOverlay(maps, map, pin.lat, pin.lng, el, "center", offsetPx)
+      );
+    });
+  }, [mapVersion, origins, placing, theme, mapType, missingSet]);
 
-    addOrigin(originA, "#ea4335", "#b31412");
-    if (originB) {
-      addOrigin(originB, "#1a73e8", "#174ea6");
+  // Persistent Place Marker Registry
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapVersion || !map || !window.google?.maps) return;
+    const maps = window.google.maps;
+    const registry = placeRegistryRef.current;
+    const incomingIds = new Set(places.map((p) => p.id));
+
+    for (const [id, entry] of registry.entries()) {
+      if (!incomingIds.has(id)) {
+        entry.overlay.setMap(null);
+        registry.delete(id);
+      }
     }
 
     for (const place of places) {
-      const analyzed = isAnalyzed(place);
-      const score = analyzed ? place.matchScore : null;
-      const isSelected = place.id === selectedPlaceId;
-      const isTop = place.id === topPickId;
+      const tier = pinTier(place, selectedPlaceId, topPickId, finalistSet);
+      const score = isAnalyzedPlace(place) ? place.matchScore : null;
+      const anchor: "bottom" | "left" = tier === "selected" ? "bottom" : "left";
 
-      const pinBg = isSelected
-        ? "#1a73e8"
-        : score == null
-          ? "#5f6368"
-          : score >= 85
-            ? "#188038"
-            : score >= 70
-              ? "#e37400"
-              : "#5f6368";
+      let entry = registry.get(place.id);
+      if (!entry) {
+        const el = createPlacePinEl(
+          place,
+          (id) => selectCbRef.current(id),
+          (id) => hoverCbRef.current(id)
+        );
+        const overlay = createHtmlOverlay(
+          maps,
+          map,
+          place.lat,
+          place.lng,
+          el,
+          anchor
+        );
+        entry = { el, overlay };
+        registry.set(place.id, entry);
+      } else {
+        entry.overlay.setPosition(place.lat, place.lng, anchor);
+      }
 
-      const el = document.createElement("button");
-      el.type = "button";
-      el.title = `${place.name}${score != null ? ` (${score}% match)` : ""}`;
-      el.style.cursor = "pointer";
-      el.style.zIndex = isSelected ? "45" : isTop ? "35" : "18";
-
-      const shortName =
-        place.name.length > 22 ? place.name.slice(0, 20) + "…" : place.name;
-
-      el.innerHTML = `
-        <div class="group flex items-center gap-1.5" style="transform: scale(${isSelected ? 1.15 : isTop ? 1.06 : 1}); transition: transform 140ms ease;">
-          <div style="
-            background:${pinBg};
-            border: 2px solid ${isDark ? "#202124" : "#ffffff"};
-            box-shadow: ${isSelected ? "0 0 0 4px rgba(138,180,248,0.45), 0 4px 12px rgba(0,0,0,0.45)" : "0 2px 6px rgba(0,0,0,0.4)"};
-          " class="flex h-7 min-w-[28px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold text-white">
-            ${score != null ? score : "•"}
-          </div>
-          <span class="${haloClass} hidden sm:inline text-[11px] font-semibold tracking-tight whitespace-nowrap">
-            ${escapeHtml(shortName)}
-          </span>
-        </div>
-      `;
-
-      el.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        onSelectPlace(place.id);
+      setPinState(entry.el, {
+        tier,
+        hovered: place.id === hoveredPlaceId,
+        stale,
+        score,
+        name: place.name,
       });
-
-      overlaysRef.current.push(
-        createHtmlOverlay(maps, map, place.lat, place.lng, el, "left")
-      );
     }
-  }, [mapVersion, originA, originB, places, selectedPlaceId, topPickId, theme, mapType, onSelectPlace]);
 
-  // Smooth pan to selected venue
+    scheduleDeclutter();
+  }, [
+    mapVersion,
+    places,
+    selectedPlaceId,
+    hoveredPlaceId,
+    topPickId,
+    finalistSet,
+    stale,
+    scheduleDeclutter,
+  ]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!mapVersion || !map || !selectedPlaceId) return;
@@ -453,117 +504,35 @@ export function GoogleMapCanvas({
   }, [mapVersion, selectedPlaceId, places]);
 
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full"
+      data-basemap={mapType === "hybrid" ? "imagery" : "map"}
+    >
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Bottom-Left Google Maps Layers Tile Switcher */}
-      <div
-        className="pointer-events-none absolute bottom-5 z-20 flex items-end gap-2.5 transition-all duration-300"
-        style={{ left: sidebarOpen ? "426px" : "18px" }}
-      >
-        <div className="pointer-events-auto relative">
-          {showLayerMenu && (
-            <div className="gmaps-shadow-lg mb-2 flex gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 dark:border-[#3c4043] dark:bg-[#202124]">
-              <button
-                type="button"
-                onClick={() => {
-                  setMapType("roadmap");
-                  onThemeChange("light");
-                  setShowLayerMenu(false);
-                }}
-                className={`flex flex-col items-center rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
-                  mapType === "roadmap" && theme === "light"
-                    ? "bg-[#e8f0fe] text-[#1a73e8] ring-1 ring-[#1a73e8]"
-                    : "text-[#3c4043] hover:bg-slate-100 dark:text-[#bdc1c6] dark:hover:bg-[#303134]"
-                }`}
-              >
-                <span className="mb-1 h-6 w-9 rounded border border-blue-300 bg-[#ceead6]" />
-                Default
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMapType("roadmap");
-                  onThemeChange("dark");
-                  setShowLayerMenu(false);
-                }}
-                className={`flex flex-col items-center rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
-                  mapType === "roadmap" && theme === "dark"
-                    ? "bg-[#8ab4f8]/20 text-[#8ab4f8] ring-1 ring-[#8ab4f8]"
-                    : "text-[#3c4043] hover:bg-slate-100 dark:text-[#bdc1c6] dark:hover:bg-[#303134]"
-                }`}
-              >
-                <span className="mb-1 h-6 w-9 rounded border border-slate-600 bg-[#202124]" />
-                Dark
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMapType("hybrid");
-                  setShowLayerMenu(false);
-                }}
-                className={`flex flex-col items-center rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
-                  mapType === "hybrid"
-                    ? "bg-[#e8f0fe] text-[#1a73e8] ring-1 ring-[#1a73e8] dark:bg-[#8ab4f8]/20 dark:text-[#8ab4f8] dark:ring-[#8ab4f8]"
-                    : "text-[#3c4043] hover:bg-slate-100 dark:text-[#bdc1c6] dark:hover:bg-[#303134]"
-                }`}
-              >
-                <span className="mb-1 h-6 w-9 rounded border border-emerald-800 bg-[#1e352f]" />
-                Satellite
-              </button>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowLayerMenu((v) => !v)}
-            className="gmaps-shadow flex h-14 w-14 flex-col items-center justify-center rounded-xl border-2 border-white bg-[#e8f0fe] text-[#202124] transition hover:brightness-95 dark:border-[#3c4043] dark:bg-[#28292c] dark:text-[#e8eaed]"
-            title="Google Maps Layers"
-          >
-            <Layers className="h-4.5 w-4.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
-            <span className="mt-0.5 text-[10px] font-semibold">Layers</span>
-          </button>
-        </div>
-
-        <div className="gmaps-shadow hidden items-center gap-3 rounded-xl border border-slate-200/80 bg-white/95 px-3 py-2 text-[11px] text-[#3c4043] backdrop-blur-md dark:border-[#3c4043] dark:bg-[#202124]/95 dark:text-[#bdc1c6] md:flex">
-          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-[#1a73e8] dark:bg-[#8ab4f8]/15 dark:text-[#8ab4f8]">
-            Google Maps
-          </span>
-          <span>
-            Click map to move{" "}
-            <strong
-              className={
-                activePlacementPin === "A"
-                  ? "text-[#d93025] dark:text-[#f28b82]"
-                  : "text-[#1a73e8] dark:text-[#8ab4f8]"
-              }
-            >
-              Pin {activePlacementPin}
-            </strong>
-          </span>
-          {isochrone && (
-            <>
-              <span className="h-3 w-px bg-slate-300 dark:bg-[#3c4043]" />
-              <span className="flex items-center gap-1">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#ea4335] dark:bg-[#f28b82]" />
-                A ({originA.minutes}m)
-              </span>
-              {originB && (
-                <>
-                  <span className="flex items-center gap-1">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#1a73e8] dark:bg-[#8ab4f8]" />
-                    B ({originB.minutes}m)
-                  </span>
-                  <span className="flex items-center gap-1 font-semibold text-[#188038] dark:text-[#81c995]">
-                    <span className="h-2.5 w-2.5 rounded-full bg-[#188038] dark:bg-[#81c995]" />
-                    {isochrone.hasOverlap ? "Fair Overlap" : "No Overlap"}
-                  </span>
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+      <MapChrome
+        origins={origins}
+        isochrone={isochrone}
+        placing={placing}
+        stale={stale}
+        isRunning={isRunning}
+        theme={theme}
+        devMode={devMode}
+        mapTypes={GOOGLE_MAP_TYPES}
+        activeMapType={mapType}
+        onSelectMapType={(id) => setMapType(id as "roadmap" | "hybrid")}
+        onZoomIn={() => {
+          const m = mapRef.current;
+          if (m) m.setZoom((m.getZoom() ?? 14) + 1);
+        }}
+        onZoomOut={() => {
+          const m = mapRef.current;
+          if (m) m.setZoom((m.getZoom() ?? 14) - 1);
+        }}
+        onFitZone={() => fitToIsochrone(isochrone)}
+        onSearchArea={onSearchArea}
+        onCancelPlacing={onCancelPlacing}
+      />
     </div>
   );
 }

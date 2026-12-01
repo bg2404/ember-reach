@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { SF_CURATED_PLACES } from "@/lib/data/sf-places";
-import { fetchGooglePlacesInBbox, fetchOsmPlacesInBbox } from "@/lib/data/live-sources";
+import {
+  fetchGooglePlacesInBbox,
+  fetchOsmPlacesInBbox,
+} from "@/lib/data/live-sources";
 import { filterPlacesInZone } from "@/lib/geo/filter";
-import type { IsochronePolygon, Place } from "@/lib/types";
+import type { IsochronePolygon, OriginPin, Place } from "@/lib/types";
 
 const OriginSchema = z.object({
-  id: z.enum(["A", "B"]),
+  id: z.string().min(1),
   label: z.string(),
   lat: z.number(),
   lng: z.number(),
@@ -16,10 +19,20 @@ const OriginSchema = z.object({
 });
 
 const RequestSchema = z.object({
-  activeZone: z.any(),
-  originA: OriginSchema,
+  activeZone: z.object({
+    type: z.literal("Feature"),
+    geometry: z.object({
+      type: z.enum(["Polygon", "MultiPolygon"]),
+      coordinates: z.any(),
+    }),
+    properties: z.any().optional(),
+  }),
+  origins: z.array(OriginSchema).min(1).max(12).optional(),
+  originA: OriginSchema.optional(),
   originB: OriginSchema.nullable().optional(),
-  dataSource: z.enum(["sf-curated", "osm-live", "google-live"]).default("sf-curated"),
+  dataSource: z
+    .enum(["sf-curated", "osm-live", "google-live"])
+    .default("sf-curated"),
   query: z.string().optional(),
 });
 
@@ -28,17 +41,35 @@ export async function POST(req: Request) {
     const body = await req.json();
     const parsed = RequestSchema.parse(body);
     const zone = parsed.activeZone as IsochronePolygon;
+    const origins: OriginPin[] =
+      parsed.origins && parsed.origins.length > 0
+        ? parsed.origins
+        : parsed.originA
+          ? [parsed.originA, ...(parsed.originB ? [parsed.originB] : [])]
+          : [];
+
+    if (origins.length === 0) {
+      return NextResponse.json(
+        { error: "At least one origin is required" },
+        { status: 400 }
+      );
+    }
 
     let candidates: Place[] = [];
     let resolvedSource = parsed.dataSource;
     let note: string | undefined;
+    const googleKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
 
     if (parsed.dataSource === "google-live") {
-      const googleKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
       if (!googleKey) {
         resolvedSource = "sf-curated";
-        note = "GOOGLE_MAPS_API_KEY not set — fell back to curated SF showcase.";
         candidates = SF_CURATED_PLACES;
+        const inBay = filterPlacesInZone(candidates, zone, origins);
+        if (inBay.length === 0) {
+          resolvedSource = "osm-live";
+          note = "Using live OpenStreetMap places outside the Bay Area demo zone.";
+          candidates = await fetchOsmPlacesInBbox(zone, 25);
+        }
       } else {
         candidates = await fetchGooglePlacesInBbox(
           zone,
@@ -49,18 +80,29 @@ export async function POST(req: Request) {
     } else if (parsed.dataSource === "osm-live") {
       candidates = await fetchOsmPlacesInBbox(zone, 25);
       if (candidates.length === 0) {
-        note = "Overpass returned 0 POIs in this zone (or timed out).";
+        note = "OpenStreetMap returned 0 places in this boundary.";
       }
     } else {
       candidates = SF_CURATED_PLACES;
+      const inBay = filterPlacesInZone(candidates, zone, origins);
+      if (inBay.length === 0) {
+        if (googleKey) {
+          resolvedSource = "google-live";
+          note = "Outside Bay Area showcase — using Live Google Places.";
+          candidates = await fetchGooglePlacesInBbox(
+            zone,
+            parsed.query || "cafe restaurant bar",
+            googleKey
+          );
+        } else {
+          resolvedSource = "osm-live";
+          note = "Outside Bay Area showcase — using Live OpenStreetMap.";
+          candidates = await fetchOsmPlacesInBbox(zone, 25);
+        }
+      }
     }
 
-    const inZone = filterPlacesInZone(
-      candidates,
-      zone,
-      parsed.originA,
-      parsed.originB ?? null
-    );
+    const inZone = filterPlacesInZone(candidates, zone, origins);
 
     return NextResponse.json({
       places: inZone,
@@ -69,7 +111,8 @@ export async function POST(req: Request) {
       note,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Failed to load places";
+    const message =
+      err instanceof Error ? err.message : "Failed to load places";
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

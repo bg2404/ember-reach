@@ -5,12 +5,23 @@ import type { OriginPin, Place } from "@/lib/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const OriginSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  lat: z.number(),
+  lng: z.number(),
+  mode: z.enum(["pedestrian", "bicycle", "auto"]),
+  minutes: z.number(),
+  reverse: z.boolean().optional(),
+});
+
 const RequestSchema = z.object({
   places: z.array(z.any()).max(40),
   query: z.string().min(1).max(400),
   customThemes: z.array(z.string().max(40)).max(8).default([]),
-  originA: z.any(),
-  originB: z.any().nullable().optional(),
+  origins: z.array(OriginSchema).min(1).max(12).optional(),
+  originA: OriginSchema.optional(),
+  originB: OriginSchema.nullable().optional(),
   includeVision: z.boolean().default(true),
   useLocalCache: z.boolean().default(true),
   apiKeyOverride: z.string().optional(),
@@ -29,6 +40,20 @@ export async function POST(req: Request) {
     });
   }
 
+  const origins: OriginPin[] =
+    parsed.origins && parsed.origins.length > 0
+      ? parsed.origins
+      : parsed.originA
+        ? [parsed.originA, ...(parsed.originB ? [parsed.originB] : [])]
+        : [];
+
+  if (origins.length === 0) {
+    return new Response(
+      JSON.stringify({ error: "At least one origin is required" }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -44,8 +69,7 @@ export async function POST(req: Request) {
           places: parsed.places as Place[],
           query: parsed.query,
           customThemes: parsed.customThemes,
-          originA: parsed.originA as OriginPin,
-          originB: (parsed.originB as OriginPin | null) ?? null,
+          origins,
           includeVision: parsed.includeVision,
           useLocalCache: parsed.useLocalCache,
           apiKeyOverride: parsed.apiKeyOverride,
