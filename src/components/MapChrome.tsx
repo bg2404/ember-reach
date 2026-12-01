@@ -95,7 +95,7 @@ export function MapChrome({
               className="er-float pointer-events-auto flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-medium text-primary transition hover:bg-surface-1"
             >
               <Search className="h-3.5 w-3.5" />
-              <span>Search this area</span>
+              <span>Update results</span>
             </button>
           )}
         </div>
@@ -170,8 +170,11 @@ export function MapChrome({
                         className="h-2.5 w-2.5 rounded-full"
                         style={{ backgroundColor: originHex(idx, isDark) }}
                       />
-                      <span className="max-w-[78px] truncate">
-                        {originDisplayName(o)} {o.minutes}m
+                      <span className="inline-flex items-center gap-1">
+                        <span className="max-w-[68px] truncate">
+                          {originDisplayName(o)}
+                        </span>
+                        <span className="shrink-0">{o.minutes}m</span>
                       </span>
                     </span>
                   ))}

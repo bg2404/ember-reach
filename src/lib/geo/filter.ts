@@ -146,64 +146,50 @@ export function computeNWayOverlap(contours: ContourItem[]): NWayOverlapResult {
     };
   }
 
-  // 2. Full overlap is empty — find exact maximum-cardinality overlapping subset (for N <= 8)
+  // 2. Full overlap is empty — exact maximum-cardinality overlapping subset over ALL N (up to 12)
+  // Uses recursive branch-and-bound pruning: as soon as a partial intersection is empty, the subtree is pruned.
   const allIds = contours.map((c) => c.originId);
-  const capped = contours.slice(0, 8);
-  const byId = new Map(capped.map((c) => [c.originId, c.zone]));
-  const ids = capped.map((c) => c.originId);
-  const memo = new Map<string, IsochronePolygon | null>();
+  const n = contours.length;
 
-  for (const id of ids) {
-    memo.set(id, byId.get(id) ?? null);
-  }
+  let bestSubset: string[] = [];
+  let bestZone: IsochronePolygon | null = null;
 
-  const getSubsetZone = (subset: string[]): IsochronePolygon | null => {
-    const key = subset.join("|");
-    if (memo.has(key)) return memo.get(key) ?? null;
-    const parent = getSubsetZone(subset.slice(0, -1));
-    if (!parent) {
-      memo.set(key, null);
-      return null;
+  const search = (
+    startIdx: number,
+    curIds: string[],
+    curZone: IsochronePolygon | null
+  ) => {
+    if (curIds.length > bestSubset.length && curZone) {
+      bestSubset = [...curIds];
+      bestZone = curZone;
     }
-    const lastZone = byId.get(subset[subset.length - 1]);
-    const res = lastZone ? safeIntersect(parent, lastZone) : null;
-    memo.set(key, res);
-    return res;
+    // Prune if even taking all remaining origins cannot beat bestSubset
+    if (curIds.length + (n - startIdx) <= bestSubset.length) return;
+
+    for (let i = startIdx; i < n; i++) {
+      if (curIds.length + (n - i) <= bestSubset.length) break;
+      const nextZone = curZone
+        ? safeIntersect(curZone, contours[i].zone)
+        : contours[i].zone;
+      if (!nextZone) continue;
+      curIds.push(contours[i].originId);
+      search(i + 1, curIds, nextZone);
+      curIds.pop();
+    }
   };
 
-  const combosOfSize = (k: number): string[][] => {
-    const out: string[][] = [];
-    const cur: string[] = [];
-    const dfs = (start: number) => {
-      if (cur.length === k) {
-        out.push([...cur]);
-        return;
-      }
-      for (let i = start; i <= ids.length - (k - cur.length); i++) {
-        cur.push(ids[i]);
-        dfs(i + 1);
-        cur.pop();
-      }
+  search(0, [], null);
+
+  if (bestSubset.length >= 2 && bestZone) {
+    const incSet = new Set(bestSubset);
+    return {
+      hasFullOverlap: false,
+      activeZone: null,
+      partialZone: bestZone,
+      includedOriginIds: bestSubset,
+      missingOriginIds: allIds.filter((id) => !incSet.has(id)),
+      overlapCount: bestSubset.length,
     };
-    dfs(0);
-    return out;
-  };
-
-  for (let k = ids.length - 1; k >= 2; k--) {
-    for (const subset of combosOfSize(k)) {
-      const hit = getSubsetZone(subset);
-      if (hit) {
-        const incSet = new Set(subset);
-        return {
-          hasFullOverlap: false,
-          activeZone: null,
-          partialZone: hit,
-          includedOriginIds: subset,
-          missingOriginIds: allIds.filter((id) => !incSet.has(id)),
-          overlapCount: subset.length,
-        };
-      }
-    }
   }
 
   // All contours are pairwise disjoint

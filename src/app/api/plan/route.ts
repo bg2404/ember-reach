@@ -4,6 +4,7 @@ import { runNaturalLanguagePlanner } from "@/lib/ember/planner";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const OriginSchema = z.object({
   id: z.string().min(1).max(12),

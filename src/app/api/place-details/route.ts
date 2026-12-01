@@ -2,9 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 const RequestSchema = z.object({
-  placeId: z.string().min(3).max(256),
+  placeId: z.string().regex(/^[A-Za-z0-9_-]{3,256}$/),
   sessionToken: z.string().min(4).max(128).optional(),
-  fallbackLabel: z.string().optional(),
+  fallbackLabel: z.string().max(160).optional(),
 });
 
 /**
@@ -30,14 +30,22 @@ export async function POST(req: Request) {
       : "";
     const url = `https://places.googleapis.com/v1/places/${encodedId}${qs}`;
 
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        "X-Goog-Api-Key": googleKey,
-        // Strictly Essentials fields (no displayName) for 10K free monthly tier
-        "X-Goog-FieldMask": "location,formattedAddress",
-      },
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "GET",
+        signal: controller.signal,
+        headers: {
+          "X-Goog-Api-Key": googleKey,
+          // Strictly Essentials fields (no displayName) for 10K free monthly tier
+          "X-Goog-FieldMask": "location,formattedAddress",
+        },
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!res.ok) {
       return NextResponse.json(

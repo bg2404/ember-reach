@@ -209,4 +209,19 @@ describe("N-way geospatial overlap & fairness metrics", () => {
     expect(res.partialZone).toBeNull();
     expect(res.overlapCount).toBe(1);
   });
+
+  it("finds exact 11-of-12 partial overlap when 12 origins have 1 outlier (no 8-origin truncation)", () => {
+    const letters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
+    const contours = letters.map((id, i) => ({
+      originId: id,
+      zone: i < 11 ? polyA : polyDOut,
+      provider: "valhalla" as const,
+    }));
+    const res = computeNWayOverlap(contours);
+    expect(res.hasFullOverlap).toBe(false);
+    expect(res.overlapCount).toBe(11);
+    expect(res.includedOriginIds).toEqual(letters.slice(0, 11));
+    expect(res.missingOriginIds).toEqual(["L"]);
+    expect(res.partialZone).not.toBeNull();
+  });
 });

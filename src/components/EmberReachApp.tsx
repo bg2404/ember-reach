@@ -156,6 +156,7 @@ export function EmberReachApp() {
 
   const [isPlanning, setIsPlanning] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
   const [phase, setPhase] = useState<
     "idle" | "plan" | "reach" | "triage" | "synthesis"
   >("idle");
@@ -177,6 +178,7 @@ export function EmberReachApp() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activePlannerUsageRef = useRef<UsageRecord | null>(null);
+  const intentGenRef = useRef(0);
 
   useEffect(() => {
     const initialTheme =
@@ -195,28 +197,56 @@ export function EmberReachApp() {
     setDevMode(devParam === "1" || (devParam !== "0" && (isLocalhost || isDevEnv)));
     setDemoQueryFlag(params.get("demo") === "1");
 
-    // Hydrate saved custom presets from localStorage
+    // Hydrate saved custom presets from localStorage with strict schema validation
     try {
       const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          setCustomPresets(parsed.slice(0, 8));
+          const valid = parsed
+            .filter(
+              (p): p is PresetScenario =>
+                Boolean(p) &&
+                typeof p === "object" &&
+                typeof p.id === "string" &&
+                typeof p.title === "string" &&
+                typeof p.query === "string" &&
+                Array.isArray(p.origins) &&
+                p.origins.length > 0 &&
+                p.origins.every(
+                  (o: unknown) =>
+                    Boolean(o) &&
+                    typeof o === "object" &&
+                    typeof (o as OriginPin).id === "string" &&
+                    typeof (o as OriginPin).lat === "number" &&
+                    Number.isFinite((o as OriginPin).lat) &&
+                    typeof (o as OriginPin).lng === "number" &&
+                    Number.isFinite((o as OriginPin).lng)
+                )
+            )
+            .slice(0, 8);
+          setCustomPresets(valid);
         }
       }
     } catch {
-      // ignore
+      // ignore corrupted storage
     }
   }, []);
 
-  const persistCustomPresets = useCallback((next: PresetScenario[]) => {
-    setCustomPresets(next);
-    try {
-      localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  }, []);
+  const updateCustomPresets = useCallback(
+    (updater: (prev: PresetScenario[]) => PresetScenario[]) => {
+      setCustomPresets((prev) => {
+        const next = updater(prev).slice(0, 8);
+        try {
+          localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   const pulseChips = useCallback((ids: string[]) => {
     if (ids.length === 0) return;
@@ -354,7 +384,9 @@ export function EmberReachApp() {
         if (!isoRes.ok) {
           throw new Error("Could not compute road-network isochrone");
         }
+        if (controller.signal.aborted) return;
         const isoData = (await isoRes.json()) as IsochroneResponse;
+        if (controller.signal.aborted) return;
         setIsochrone(isoData);
 
         // Pick full intersection if present, else partial overlap zone so user still gets useful spots
@@ -387,6 +419,7 @@ export function EmberReachApp() {
           }),
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         if (!placesRes.ok) {
           throw new Error("Could not load venues inside this zone");
         }
@@ -394,6 +427,7 @@ export function EmberReachApp() {
           places: Place[];
           note?: string;
         };
+        if (controller.signal.aborted) return;
         if (placesData.note) {
           console.debug("[EmberReach]", placesData.note);
         }
@@ -491,12 +525,20 @@ export function EmberReachApp() {
           }
         }
       } catch (err) {
-        if ((err as Error).name !== "AbortError") {
+        if (
+          !controller.signal.aborted &&
+          (err as Error).name !== "AbortError" &&
+          searchAbortRef.current === controller
+        ) {
           setErrorMsg(err instanceof Error ? err.message : "Search failed");
         }
       } finally {
-        setIsRunning(false);
-        setPhase("idle");
+        // Only clear running state if this search is still the active one!
+        if (searchAbortRef.current === controller) {
+          setIsRunning(false);
+          setHasSearched(true);
+          setPhase("idle");
+        }
       }
     },
     [
@@ -524,13 +566,13 @@ export function EmberReachApp() {
         const preferredSource: DataSourceMode =
           d.hasGooglePlacesKey && !forceDemo ? "google-live" : "sf-curated";
         setDataSource(preferredSource);
-        if (!didAutoRun.current) {
+        if (!didAutoRun.current && intentGenRef.current === 0) {
           didAutoRun.current = true;
           runSearch({ dataSource: preferredSource });
         }
       })
       .catch(() => {
-        if (!didAutoRun.current) {
+        if (!didAutoRun.current && intentGenRef.current === 0) {
           didAutoRun.current = true;
           runSearch({ dataSource: "sf-curated" });
         }
@@ -540,8 +582,11 @@ export function EmberReachApp() {
 
   const handleOriginsChange = useCallback(
     (next: OriginPin[], triggerReach = true) => {
+      intentGenRef.current += 1;
       setOrigins(next);
       setActivePresetId("custom");
+      // Clear armed placement if the target ID was removed or roster shrunk
+      setPlacing((cur) => (cur && next.some((o) => o.id === cur) ? cur : null));
       if (triggerReach) {
         refreshReach(next, true);
       }
@@ -586,6 +631,7 @@ export function EmberReachApp() {
   );
 
   const applyPreset = (preset: PresetScenario) => {
+    intentGenRef.current += 1;
     setActivePresetId(preset.id);
     setOrigins(preset.origins);
     setPlacing(null);
@@ -594,6 +640,7 @@ export function EmberReachApp() {
     setIncludeVision(preset.includeVision);
     setSelectedPlaceId(null);
     setPlanReceipt(null);
+    setIsPlanning(false);
     setSidebarOpen(true);
     pulseChips(preset.origins.map((o) => o.id));
     runSearch({
@@ -614,12 +661,21 @@ export function EmberReachApp() {
     const trimmed = text.trim();
     if (!trimmed) return { ok: false };
 
+    const myGen = ++intentGenRef.current;
+
     const snapshot: PlanSnapshot = {
       origins: origins.map((o) => ({ ...o })),
       query,
       customThemes: [...customThemes],
       activePresetId,
     };
+
+    // Abort any in-flight search immediately when user submits a new AI plan
+    if (reachDebounceRef.current) clearTimeout(reachDebounceRef.current);
+    reachAbortRef.current?.abort();
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+    setIsRunning(false);
 
     setIsPlanning(true);
     setPhase("plan");
@@ -644,6 +700,7 @@ export function EmberReachApp() {
           apiKeyOverride: apiKeyInput.trim() || undefined,
         }),
       });
+      if (intentGenRef.current !== myGen) return { ok: false };
       if (!res.ok) throw new Error("Planner request failed");
 
       const plan = (await res.json()) as {
@@ -658,6 +715,7 @@ export function EmberReachApp() {
         usage: UsageRecord | null;
         cumulativeSpendUsd: number;
       };
+      if (intentGenRef.current !== myGen) return { ok: false };
 
       if (plan.usage) {
         setBudget(buildBudgetSummary([plan.usage], plan.cumulativeSpendUsd));
@@ -710,23 +768,25 @@ export function EmberReachApp() {
       });
       return { ok: true };
     } catch {
+      if (intentGenRef.current !== myGen) return { ok: false };
       // Clean fallback: treat the prompt as the vibe query and run search
       setIsPlanning(false);
       setUndoSnapshot(snapshot);
-      setQuery(trimmed);
+      setQuery(trimmed.slice(0, 400));
       setActivePresetId("custom");
       setPlanReceipt({
         id: Date.now(),
         text: `Searching "${trimmed.slice(0, 48)}"`,
         canUndo: true,
       });
-      runSearch({ query: trimmed });
+      runSearch({ query: trimmed.slice(0, 400) });
       return { ok: true };
     }
   };
 
   const handleUndoPlan = () => {
     if (!undoSnapshot) return;
+    intentGenRef.current += 1;
     const snap = undoSnapshot;
     setUndoSnapshot(null);
     setPlanReceipt(null);
@@ -811,7 +871,8 @@ export function EmberReachApp() {
         vibeLabel: plan.query.slice(0, 32),
         isCustom: true,
       };
-      persistCustomPresets([...customPresets, saved].slice(0, 8));
+      intentGenRef.current += 1;
+      updateCustomPresets((prev) => [...prev, saved]);
       setActivePresetId(saved.id);
       setOrigins(saved.origins);
       setQuery(saved.query);
@@ -853,7 +914,7 @@ export function EmberReachApp() {
       includeVision,
       isCustom: true,
     };
-    persistCustomPresets([...customPresets, saved].slice(0, 8));
+    updateCustomPresets((prev) => [...prev, saved]);
     setActivePresetId(saved.id);
     setPlanReceipt({
       id: Date.now(),
@@ -863,16 +924,16 @@ export function EmberReachApp() {
   };
 
   const handleDeleteCustomPreset = (preset: PresetScenario) => {
-    const prev = [...customPresets];
-    const next = prev.filter((p) => p.id !== preset.id);
-    persistCustomPresets(next);
+    updateCustomPresets((prev) => prev.filter((p) => p.id !== preset.id));
     if (activePresetId === preset.id) {
       setActivePresetId("custom");
     }
     showToast(`Removed "${preset.chipLabel || preset.title}"`, {
       durationMs: 5000,
       undo: () => {
-        persistCustomPresets(prev);
+        updateCustomPresets((prev) =>
+          prev.some((p) => p.id === preset.id) ? prev : [...prev, preset]
+        );
       },
     });
   };
@@ -882,6 +943,8 @@ export function EmberReachApp() {
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
   };
+
+  const dismissReceipt = useCallback(() => setPlanReceipt(null), []);
 
   const handleSelectPlace = useCallback((id: string) => {
     setSelectedPlaceId(id);
@@ -896,6 +959,15 @@ export function EmberReachApp() {
   const isNoOverlap = Boolean(
     origins.length > 1 && isochrone && !isochrone.hasFullOverlap && !isochrone.partialZone
   );
+
+  const extendAllOrigins = (deltaMins: number) => {
+    const next = origins.map((o) => ({
+      ...o,
+      minutes: Math.min(45, o.minutes + deltaMins),
+    }));
+    setOrigins(next);
+    runSearch({ origins: next });
+  };
 
   const extendMissingOrigins = (deltaMins: number) => {
     const missingSet = new Set(missingIds);
@@ -975,10 +1047,13 @@ export function EmberReachApp() {
 
   const mapPlaces = useMemo(() => {
     const analyzedById = new Map(analyzedPlaces.map((p) => [p.id, p]));
+    // Once ranking finishes, show the ranked places so every map pin opens a full detail sheet
     const base =
-      rawPlaces.length > 0
-        ? rawPlaces.map((p) => analyzedById.get(p.id) ?? p)
-        : analyzedPlaces;
+      analyzedPlaces.length > 0 && !isRunning
+        ? analyzedPlaces
+        : rawPlaces.length > 0
+          ? rawPlaces.map((p) => analyzedById.get(p.id) ?? p)
+          : analyzedPlaces;
 
     if (activeFilter === "__saved__") {
       return base.filter((p) => savedIds.includes(p.id));
@@ -990,7 +1065,7 @@ export function EmberReachApp() {
       });
     }
     return base;
-  }, [rawPlaces, analyzedPlaces, activeFilter, savedIds]);
+  }, [rawPlaces, analyzedPlaces, isRunning, activeFilter, savedIds]);
 
   const finalistIds = useMemo(() => {
     if (synthesis?.finalists?.length) {
@@ -1023,18 +1098,18 @@ export function EmberReachApp() {
 
   return (
     <div className="relative h-dvh w-screen overflow-hidden bg-canvas text-fg-1">
-      {/* Left Sheet (408px, z-20) */}
+      {/* Left Sheet (408px desktop, full-width overlay on mobile, z-20) */}
       <aside
-        className={`absolute bottom-0 left-0 top-0 z-20 flex w-[408px] max-w-[92vw] flex-col border-r border-line bg-surface shadow-e2 transition-transform duration-200 ${
+        className={`absolute bottom-0 left-0 top-0 z-20 flex w-full flex-col border-r border-line bg-surface shadow-e2 transition-transform duration-200 md:w-[408px] ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        {/* Edge Collapse Tab */}
+        {/* Desktop Edge Collapse Tab */}
         <button
           type="button"
           onClick={() => setSidebarOpen((v) => !v)}
           aria-label={sidebarOpen ? "Collapse side panel" : "Expand side panel"}
-          className="er-float absolute -right-6 top-1/2 z-20 flex h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border-l-0 text-fg-3 transition hover:bg-surface-1 hover:text-fg-1"
+          className="er-float absolute -right-6 top-1/2 z-20 hidden h-12 w-6 -translate-y-1/2 items-center justify-center rounded-r-lg border-l-0 text-fg-3 transition hover:bg-surface-1 hover:text-fg-1 md:flex"
         >
           {sidebarOpen ? (
             <ChevronLeft className="h-4 w-4" />
@@ -1045,6 +1120,7 @@ export function EmberReachApp() {
 
         {selectedPlace ? (
           <PlaceDetailView
+            key={selectedPlace.id}
             place={selectedPlace}
             customThemes={customThemes}
             origins={validOrigins}
@@ -1086,7 +1162,7 @@ export function EmberReachApp() {
               onSelectVenueDirect={handleSelectPlace}
               planReceipt={planReceipt}
               onUndoPlan={handleUndoPlan}
-              onDismissReceipt={() => setPlanReceipt(null)}
+              onDismissReceipt={dismissReceipt}
             />
 
             {/* 2px Non-Shifting Progress Bar */}
@@ -1126,6 +1202,10 @@ export function EmberReachApp() {
                   .map(nameOf)
                   .join(", ");
                 const missingNames = missingIds.map(nameOf).join(", ");
+                const canSpeedUp = missingIds.some((id) => {
+                  const found = origins.find((o) => o.id === id);
+                  return found && found.mode !== "auto";
+                });
                 return (
                   <div className="mx-4 mt-3 rounded-xl border border-warn/40 bg-surface-1 p-3.5 text-[13px]">
                     <div className="font-medium text-fg-1">
@@ -1140,13 +1220,15 @@ export function EmberReachApp() {
                       >
                         Give {missingNames} +10 min
                       </button>
-                      <button
-                        type="button"
-                        onClick={switchMissingToBike}
-                        className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
-                      >
-                        Faster mode for {missingNames}
-                      </button>
+                      {canSpeedUp && (
+                        <button
+                          type="button"
+                          onClick={switchMissingToBike}
+                          className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
+                        >
+                          Faster mode for {missingNames}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={removeMissingOrigins}
@@ -1190,25 +1272,34 @@ export function EmberReachApp() {
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => extendMissingOrigins(10)}
+                        onClick={() => extendAllOrigins(10)}
                         className="h-8 rounded-full bg-primary-tint px-3 text-[13px] font-medium text-on-primary-tint"
                       >
                         +10 min everyone
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const next: OriginPin[] = origins.map((o) => ({
-                            ...o,
-                            mode: "bicycle",
-                          }));
-                          setOrigins(next);
-                          runSearch({ origins: next });
-                        }}
-                        className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
-                      >
-                        Everyone by bike
-                      </button>
+                      {origins.some((o) => o.mode !== "auto") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextMode = origins.every(
+                              (o) => o.mode === "pedestrian"
+                            )
+                              ? "bicycle"
+                              : "auto";
+                            const next: OriginPin[] = origins.map((o) => ({
+                              ...o,
+                              mode: nextMode,
+                            }));
+                            setOrigins(next);
+                            runSearch({ origins: next });
+                          }}
+                          className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
+                        >
+                          {origins.every((o) => o.mode === "pedestrian")
+                            ? "Everyone by bike"
+                            : "Everyone by car"}
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -1264,18 +1355,24 @@ export function EmberReachApp() {
                           Reviewed {analyzedPlaces.length} places
                           {totalPhotosAnalyzed > 0
                             ? ` and ${totalPhotosAnalyzed} photos`
-                            : ""}
+                            : ""}{" "}
+                          for your criteria.
                         </div>
-                        <div>
-                          Prompt cache: {budget.cacheHitPct.toFixed(0)}% ·
-                          Estimated compute:{" "}
-                          <strong className="font-mono text-fg-1">
-                            {formatUsd(budget.runCostUsd)}
-                          </strong>
-                        </div>
-                        <div className="text-fg-3">
-                          Cumulative: {formatUsd(budget.cumulativeSpendUsd)} / $10.00
-                        </div>
+                        {devMode && (
+                          <>
+                            <div>
+                              Prompt cache: {budget.cacheHitPct.toFixed(0)}% ·
+                              Estimated compute:{" "}
+                              <strong className="font-mono text-fg-1">
+                                {formatUsd(budget.runCostUsd)}
+                              </strong>
+                            </div>
+                            <div className="text-fg-3">
+                              Cumulative: {formatUsd(budget.cumulativeSpendUsd)}{" "}
+                              / {formatUsd(budget.budgetCapUsd)}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1340,8 +1437,13 @@ export function EmberReachApp() {
                 ))}
               </div>
 
-              {/* Clean Consumer Empty State (Zero Dev Jargon) */}
-              {!isRunning && analyzedPlaces.length === 0 && !isNoOverlap && (
+              {/* Clean Consumer Empty State (Only after a completed search with no error) */}
+              {hasSearched &&
+                !isRunning &&
+                !isPlanning &&
+                !errorMsg &&
+                analyzedPlaces.length === 0 &&
+                !isNoOverlap && (
                 <div className="px-6 py-10 text-center text-[13px] text-fg-3">
                   <MapPin className="mx-auto mb-2 h-6 w-6 text-fg-off" />
                   <p>No places match here yet.</p>
@@ -1382,10 +1484,11 @@ export function EmberReachApp() {
         )}
       </aside>
 
-      {/* Map Stage beside the Sheet */}
+      {/* Map Stage beside the Sheet on desktop, full-bleed on mobile */}
       <main
-        className="er-stage isolate absolute bottom-0 right-0 top-0 transition-[left] duration-200"
-        style={{ left: sidebarOpen ? "408px" : "0px" }}
+        className={`er-stage isolate absolute inset-0 transition-[left] duration-200 ${
+          sidebarOpen ? "md:left-[408px]" : "md:left-0"
+        }`}
       >
         <MapView
           origins={validOrigins}
@@ -1489,6 +1592,18 @@ export function EmberReachApp() {
         )}
       </main>
 
+      {/* Mobile Map / List Floating Toggle Pill */}
+      <div className="pointer-events-none fixed bottom-5 left-1/2 z-30 -translate-x-1/2 md:hidden">
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((v) => !v)}
+          className="pointer-events-auto flex h-10 items-center gap-2 rounded-full bg-fg-1 px-4 text-[13px] font-medium text-surface shadow-e3"
+        >
+          <MapPin className="h-4 w-4" />
+          <span>{sidebarOpen ? "Show map" : "Show list"}</span>
+        </button>
+      </div>
+
       {/* Toast Notification (clickable when Undo is offered) */}
       {toast && (
         <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2">
@@ -1512,7 +1627,7 @@ export function EmberReachApp() {
 
       {/* Developer API Key Override Modal (?dev=1 only) */}
       {devMode && showKeyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[--er-scrim] p-4 backdrop-blur-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-(--er-scrim) p-4 backdrop-blur-xs">
           <div className="er-float w-full max-w-md rounded-2xl p-5 shadow-e3">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-medium text-fg-1">

@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   Bookmark,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   ExternalLink,
@@ -111,6 +113,7 @@ export function PlaceCard({
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onSelect();
@@ -362,15 +365,24 @@ export function PlaceDetailView({
 
   const longestOrigin = useMemo(() => {
     if (origins.length < 2) return null;
-    let best: { id: string; mins: number } | null = null;
+    let best: { id: string; name?: string; mins: number } | null = null;
     for (const o of origins) {
       const m = byOrigin[o.id];
       if (typeof m === "number" && (!best || m > best.mins)) {
-        best = { id: o.id, mins: m };
+        best = { id: o.id, name: o.name, mins: m };
       }
     }
     return best;
   }, [origins, byOrigin]);
+
+  const scrollToSlide = (nextIdx: number) => {
+    const el = carouselRef.current;
+    if (!el || filteredPhotos.length === 0) return;
+    const clamped =
+      (nextIdx + filteredPhotos.length) % filteredPhotos.length;
+    el.scrollTo({ left: clamped * el.clientWidth, behavior: "smooth" });
+    setSlideIdx(clamped);
+  };
 
   const activePhoto = filteredPhotos[slideIdx] ?? filteredPhotos[0];
 
@@ -409,6 +421,27 @@ export function PlaceDetailView({
             <MapPin className="mb-1.5 h-5 w-5 text-fg-off" />
             <span>No photos tagged {activeTheme}</span>
           </div>
+        )}
+
+        {filteredPhotos.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={() => scrollToSlide(slideIdx - 1)}
+              aria-label="Previous photo"
+              className="absolute left-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-xs transition hover:bg-black/70"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSlide(slideIdx + 1)}
+              aria-label="Next photo"
+              className="absolute right-2.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-xs transition hover:bg-black/70"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </>
         )}
 
         <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/55 to-transparent" />

@@ -1,15 +1,21 @@
 import OpenAI from "openai";
 import type { ReasoningEffort, UsageRecord } from "@/lib/types";
 import {
+  EMBER_PRICING,
   calculateEmberCostUsd,
   estimateNaiveHighCostUsd,
 } from "@/lib/ember/pricing";
 import {
   hashRequestPayload,
   readCachedResponse,
+  readLedger,
   recordLiveUsage,
   writeCachedResponse,
 } from "@/lib/ember/cache";
+
+const PHOTO_NAME_RE = /^places\/[A-Za-z0-9_-]{4,128}\/photos\/[A-Za-z0-9_-]{4,512}$/;
+const ALLOWED_IMAGE_HOSTS = new Set(["images.unsplash.com"]);
+const MAX_IMAGE_BYTES = 400_000;
 
 export const DEFAULT_MODEL_API_BASE = "https://api.meta.ai/v1";
 export const DEFAULT_EMBER_MODEL = "muse-ember-1.0";
@@ -41,40 +47,81 @@ export interface EmberJsonCallOptions {
 }
 
 export async function fetchImageAsDataUrl(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    let targetUrl = url;
+    let targetUrl: string | null = null;
+
     if (url.startsWith("/api/place-photo?name=")) {
       const googleKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
       if (!googleKey) return null;
       const photoName = decodeURIComponent(
         url.slice("/api/place-photo?name=".length)
       );
+      if (!PHOTO_NAME_RE.test(photoName)) return null;
       targetUrl = `https://places.googleapis.com/v1/${photoName}/media?maxWidthPx=512&key=${encodeURIComponent(
         googleKey
       )}`;
+    } else {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(url);
+      } catch {
+        return null;
+      }
+      if (
+        parsedUrl.protocol !== "https:" ||
+        !ALLOWED_IMAGE_HOSTS.has(parsedUrl.hostname)
+      ) {
+        return null;
+      }
+      targetUrl = parsedUrl.toString();
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+
     const res = await fetch(targetUrl, {
       redirect: "follow",
       signal: controller.signal,
-      headers: { "User-Agent": "EmberReach-Hackathon/1.0" },
+      headers: { "User-Agent": "EmberReach/1.0" },
     });
-    clearTimeout(timer);
     if (!res.ok) return null;
-    const contentType = res.headers.get("content-type") || "image/jpeg";
-    const buf = Buffer.from(await res.arrayBuffer());
-    // Skip unexpectedly huge images (> 400 KB) to keep vision tokens low
-    if (buf.byteLength > 400_000) return null;
-    return `data:${contentType};base64,${buf.toString("base64")}`;
+
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.startsWith("image/")) return null;
+
+    const declaredLen = Number(res.headers.get("content-length") ?? 0);
+    if (declaredLen > MAX_IMAGE_BYTES) return null;
+
+    const reader = res.body?.getReader();
+    if (!reader) return null;
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_IMAGE_BYTES) {
+          await reader.cancel().catch(() => {});
+          return null;
+        }
+        chunks.push(value);
+      }
+    }
+
+    const buf = Buffer.concat(chunks, total);
+    return `data:${contentType.split(";")[0]};base64,${buf.toString("base64")}`;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 export async function callMuseEmberJson<T>(
   opts: EmberJsonCallOptions
 ): Promise<{ data: T; usage: UsageRecord }> {
+  const isCallerOverride = Boolean(opts.apiKeyOverride?.trim());
   const { apiKey, baseURL, model } = getMetaApiConfig(opts.apiKeyOverride);
   if (!apiKey) {
     throw new Error("MODEL_API_KEY is not configured");
@@ -105,6 +152,16 @@ export async function callMuseEmberJson<T>(
     }
   }
 
+  // Enforce hard $10 hackathon budget cap on deployment key before billing
+  if (!isCallerOverride) {
+    const ledger = await readLedger();
+    if (ledger.cumulativeSpendUsd >= EMBER_PRICING.HACKATHON_BUDGET_CAP_USD) {
+      throw new Error(
+        `Deployment Muse Ember $${EMBER_PRICING.HACKATHON_BUDGET_CAP_USD.toFixed(2)} budget cap reached`
+      );
+    }
+  }
+
   const client = new OpenAI({
     baseURL,
     apiKey,
@@ -114,8 +171,6 @@ export async function callMuseEmberJson<T>(
 
   const startedAt = Date.now();
 
-  // Meta Model API accepts prompt_cache_key and reasoning_effort on chat completions
-  // (per meta-models/meta-model-cookbook 05_prompt_caching & 06_reasoning_tokens)
   const requestBody: Record<string, unknown> = {
     model,
     messages: [
@@ -138,19 +193,7 @@ export async function callMuseEmberJson<T>(
   const response = await (client.chat.completions.create as any)(requestBody);
   const latencyMs = Date.now() - startedAt;
 
-  const rawText: string = response?.choices?.[0]?.message?.content ?? "";
-  let parsed: T;
-  try {
-    parsed = JSON.parse(rawText) as T;
-  } catch {
-    // Strip accidental markdown fences if any
-    const cleaned = rawText
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-    parsed = JSON.parse(cleaned) as T;
-  }
-
+  // Record billed usage BEFORE parsing JSON so malformed model output is still accounted for
   const rawUsage = response?.usage ?? {};
   const promptTokens = Number(rawUsage.prompt_tokens ?? 0);
   const cachedTokens = Number(
@@ -175,7 +218,7 @@ export async function callMuseEmberJson<T>(
   });
 
   const usage: UsageRecord = {
-    callId: `${opts.stage}-${localKey.slice(0, 8)}`,
+    callId: `${opts.stage}-${localKey.slice(0, 8)}-${startedAt.toString(36)}`,
     stage: opts.stage,
     effort: opts.effort,
     batchSize: opts.batchSize,
@@ -192,8 +235,25 @@ export async function callMuseEmberJson<T>(
     timestamp: new Date().toISOString(),
   };
 
-  await recordLiveUsage(usage);
-  await writeCachedResponse(localKey, parsed, usage);
+  if (!isCallerOverride) {
+    await recordLiveUsage(usage);
+  }
+
+  const rawText: string = response?.choices?.[0]?.message?.content ?? "";
+  let parsed: T;
+  try {
+    parsed = JSON.parse(rawText) as T;
+  } catch {
+    const cleaned = rawText
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    parsed = JSON.parse(cleaned) as T;
+  }
+
+  if (opts.useLocalCache) {
+    await writeCachedResponse(localKey, parsed, usage);
+  }
 
   return { data: parsed, usage };
 }

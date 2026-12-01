@@ -713,11 +713,19 @@ export async function runEmberPlacePipeline(opts: RunPipelineOptions): Promise<{
       finalists: [],
     };
     const budget = buildBudgetSummary([], ledger.cumulativeSpendUsd);
+    const mode = hasKey ? "live-ember" : "preview-no-key";
+    opts.onProgress?.({
+      type: "complete",
+      places: [],
+      synthesis: emptySynthesis,
+      budget,
+      mode,
+    });
     return {
       places: [],
       synthesis: emptySynthesis,
       budget,
-      mode: hasKey ? "live-ember" : "preview-no-key",
+      mode,
     };
   }
 

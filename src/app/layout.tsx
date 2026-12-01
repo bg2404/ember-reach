@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "EmberReach — Network-Aware Maps & Multimodal Place Intelligence",
+  title: "EmberReach — Fair Group Meetups & AI Place Discovery",
   description:
-    "Network-aware reachability isochrones + custom multimodal place intelligence powered by Meta Muse Ember (muse-ember-1.0) on a $10 budget.",
+    "Find fair places to meet for any group size using real travel-time overlap and multimodal AI place discovery powered by Meta Muse Ember.",
 };
 
 const THEME_INIT_SCRIPT = `

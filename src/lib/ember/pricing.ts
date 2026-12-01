@@ -60,19 +60,23 @@ export function estimateNaiveHighCostUsd(params: {
   effort: ReasoningEffort;
   rubricTokensEstimate?: number;
 }): number {
+  const n = Math.max(1, params.batchSize);
   const rubricTokens = params.rubricTokensEstimate ?? 1800;
-  const itemTokens = Math.max(200, params.promptTokens - rubricTokens);
-  const naivePromptTokens = itemTokens + rubricTokens * Math.max(1, params.batchSize);
+  const perItemTokens = Math.max(200, Math.round((params.promptTokens - rubricTokens) / n));
+  const perCallPromptTokens = rubricTokens + perItemTokens;
 
   const reasoningMultiplier =
     params.effort === "minimal" ? 8.5 : params.effort === "low" ? 4.0 : params.effort === "medium" ? 1.8 : 1.0;
-  const naiveCompletionTokens = Math.round(params.completionTokens * reasoningMultiplier);
+  const perCallCompletionTokens = Math.round((params.completionTokens / n) * reasoningMultiplier);
 
-  return calculateEmberCostUsd({
-    promptTokens: naivePromptTokens,
+  // Price each naive unbatched call individually so it never falsely triggers the >200K 3x cliff
+  const perCallCost = calculateEmberCostUsd({
+    promptTokens: perCallPromptTokens,
     cachedTokens: 0,
-    completionTokens: naiveCompletionTokens,
+    completionTokens: perCallCompletionTokens,
   }).costUsd;
+
+  return perCallCost * n;
 }
 
 export function buildBudgetSummary(
@@ -99,7 +103,11 @@ export function buildBudgetSummary(
   const remainingUsd = Math.max(0, EMBER_PRICING.HACKATHON_BUDGET_CAP_USD - cumulativeSpendUsd);
   const effectiveRunCost = Math.max(runCostUsd, 0.0001);
   const estimatedRunsRemaining =
-    runCostUsd > 0 ? Math.floor(remainingUsd / effectiveRunCost) : 2500;
+    remainingUsd <= 0
+      ? 0
+      : runCostUsd > 0
+        ? Math.floor(remainingUsd / effectiveRunCost)
+        : Math.floor(remainingUsd / 0.004);
 
   return {
     runCostUsd,

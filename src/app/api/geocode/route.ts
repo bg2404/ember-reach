@@ -23,45 +23,54 @@ export async function POST(req: Request) {
     const googleKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
 
     if (googleKey) {
-      const res = await fetch(
-        "https://places.googleapis.com/v1/places:searchText",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Goog-Api-Key": googleKey,
-            "X-Goog-FieldMask":
-              "places.displayName,places.formattedAddress,places.location",
-          },
-          body: JSON.stringify({
-            textQuery: query,
-            maxResultCount: 5,
-          }),
-        }
-      );
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetch(
+          "https://places.googleapis.com/v1/places:searchText",
+          {
+            method: "POST",
+            signal: controller.signal,
+            headers: {
+              "Content-Type": "application/json",
+              "X-Goog-Api-Key": googleKey,
+              "X-Goog-FieldMask":
+                "places.displayName,places.formattedAddress,places.location",
+            },
+            body: JSON.stringify({
+              textQuery: query,
+              maxResultCount: 5,
+            }),
+          }
+        );
 
-      if (res.ok) {
-        const json = (await res.json()) as {
-          places?: Array<{
-            displayName?: { text: string };
-            formattedAddress?: string;
-            location?: { latitude: number; longitude: number };
-          }>;
-        };
-        const results: GeocodeResult[] = (json.places ?? [])
-          .filter((p) => p.location)
-          .map((p) => ({
-            label:
-              p.displayName?.text ||
-              p.formattedAddress?.split(",")[0] ||
-              query,
-            address: p.formattedAddress || "",
-            lat: p.location!.latitude,
-            lng: p.location!.longitude,
-          }));
-        if (results.length > 0) {
-          return NextResponse.json({ results, provider: "google" });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            places?: Array<{
+              displayName?: { text: string };
+              formattedAddress?: string;
+              location?: { latitude: number; longitude: number };
+            }>;
+          };
+          const results: GeocodeResult[] = (json.places ?? [])
+            .filter((p) => p.location)
+            .map((p) => ({
+              label:
+                p.displayName?.text ||
+                p.formattedAddress?.split(",")[0] ||
+                query,
+              address: p.formattedAddress || "",
+              lat: p.location!.latitude,
+              lng: p.location!.longitude,
+            }));
+          if (results.length > 0) {
+            return NextResponse.json({ results, provider: "google" });
+          }
         }
+      } catch {
+        // Fall through to free Nominatim lookup on Google timeout/network error
+      } finally {
+        clearTimeout(timer);
       }
     }
 

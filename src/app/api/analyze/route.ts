@@ -4,6 +4,7 @@ import type { OriginPin, Place } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const OriginSchema = z.object({
   id: z.string().min(1),
@@ -56,14 +57,25 @@ export async function POST(req: Request) {
   }
 
   const encoder = new TextEncoder();
+  let streamClosed = false;
 
   const stream = new ReadableStream({
     async start(controller) {
       const send = (payload: unknown) => {
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
-        );
+        if (streamClosed || req.signal.aborted) return;
+        try {
+          controller.enqueue(
+            encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
+          );
+        } catch {
+          streamClosed = true;
+        }
       };
+
+      const onAbort = () => {
+        streamClosed = true;
+      };
+      req.signal.addEventListener("abort", onAbort, { once: true });
 
       try {
         await runEmberPlacePipeline({
@@ -81,8 +93,19 @@ export async function POST(req: Request) {
           err instanceof Error ? err.message : "Muse Ember pipeline failed";
         send({ type: "error", message });
       } finally {
-        controller.close();
+        req.signal.removeEventListener("abort", onAbort);
+        if (!streamClosed) {
+          streamClosed = true;
+          try {
+            controller.close();
+          } catch {
+            // already closed by client disconnect
+          }
+        }
       }
+    },
+    cancel() {
+      streamClosed = true;
     },
   });
 

@@ -108,7 +108,20 @@ function loadRecents(): RecentOrigin[] {
     const raw = localStorage.getItem(RECENTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 5) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (r): r is RecentOrigin =>
+          Boolean(r) &&
+          typeof r === "object" &&
+          typeof r.id === "string" &&
+          typeof r.label === "string" &&
+          typeof r.lat === "number" &&
+          Number.isFinite(r.lat) &&
+          typeof r.lng === "number" &&
+          Number.isFinite(r.lng)
+      )
+      .slice(0, 5);
   } catch {
     return [];
   }
@@ -759,14 +772,19 @@ export function ReachBar({
     }
   }, [placing, pendingNewId]);
 
-  // 8-second auto-dismiss for the in-place receipt banner (pauses on hover/focus)
+  // Reset hover pause whenever a new receipt arrives
   useEffect(() => {
-    if (!planReceipt || receiptPaused) return;
+    setReceiptPaused(false);
+  }, [planReceipt?.id]);
+
+  // 8-second auto-dismiss for the in-place receipt banner (pauses while running or hovered)
+  useEffect(() => {
+    if (!planReceipt || receiptPaused || isRunning || isPlanning) return;
     const t = setTimeout(() => {
       onDismissReceipt();
     }, 8000);
     return () => clearTimeout(t);
-  }, [planReceipt, receiptPaused, onDismissReceipt]);
+  }, [planReceipt, receiptPaused, isRunning, isPlanning, onDismissReceipt]);
 
   useEffect(() => {
     if (!omniFocused) return;
@@ -791,8 +809,8 @@ export function ReachBar({
   }, [omniFocused]);
 
   const addTheme = () => {
-    const clean = themeDraft.trim();
-    if (!clean || customThemes.includes(clean)) return;
+    const clean = themeDraft.trim().slice(0, 40);
+    if (!clean || customThemes.includes(clean) || customThemes.length >= 8) return;
     onCustomThemesChange([...customThemes, clean]);
     setThemeDraft("");
   };
@@ -831,7 +849,7 @@ export function ReachBar({
     onChangeOrigins(copy, false);
   };
 
-  const removeOriginAt = (idx: number) => {
+  const removeOriginAt = (idx: number, triggerReach = true) => {
     if (origins.length <= 1) return;
     const removed = origins[idx];
     if (removed.id === pendingNewId) setPendingNewId(null);
@@ -839,7 +857,7 @@ export function ReachBar({
     const remaining = origins
       .filter((_, i) => i !== idx)
       .map((o, i) => ({ ...o, id: String.fromCharCode(65 + i) }));
-    onChangeOrigins(remaining, true);
+    onChangeOrigins(remaining, triggerReach);
   };
 
   const applyAllModeAndTime = (mode: TravelMode, minutes: number) => {
@@ -933,25 +951,27 @@ export function ReachBar({
             )}
             <button
               type="submit"
-              disabled={busy || (!hasPromptText && !stale)}
+              disabled={isPlanning || (!hasPromptText && (isRunning || !stale))}
               aria-label={
-                busy
-                  ? "Working"
+                isPlanning
+                  ? "Reading your plan"
                   : hasPromptText
                     ? "Plan it"
-                    : stale
-                      ? "Update results"
-                      : "Type a plan"
+                    : isRunning
+                      ? "Searching"
+                      : stale
+                        ? "Update results"
+                        : "Type a plan"
               }
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
-                busy
+                isPlanning || (isRunning && !hasPromptText)
                   ? "bg-primary-tint text-on-primary-tint"
                   : hasPromptText || stale
                     ? "bg-primary text-on-primary hover:bg-primary-hover"
                     : "text-fg-off"
               }`}
             >
-              {busy ? (
+              {isPlanning || (isRunning && !hasPromptText) ? (
                 <Loader2 className="h-4.5 w-4.5 animate-spin" />
               ) : !hasPromptText && stale ? (
                 <RefreshCw className="h-4 w-4" />
@@ -1244,19 +1264,22 @@ export function ReachBar({
                   </button>
                 </span>
               ))}
-              <input
-                type="text"
-                value={themeDraft}
-                onChange={(e) => setThemeDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addTheme();
-                  }
-                }}
-                placeholder="+ Add must-have"
-                className="h-7 w-32 rounded-full border border-dashed border-outline bg-surface px-2.5 text-xs text-fg-1 placeholder:text-fg-3 focus:border-primary focus:outline-none"
-              />
+              {customThemes.length < 8 && (
+                <input
+                  type="text"
+                  value={themeDraft}
+                  maxLength={40}
+                  onChange={(e) => setThemeDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      addTheme();
+                    }
+                  }}
+                  placeholder="+ Add must-have"
+                  className="h-7 w-32 rounded-full border border-dashed border-outline bg-surface px-2.5 text-xs text-fg-1 placeholder:text-fg-3 focus:border-primary focus:outline-none"
+                />
+              )}
             </div>
 
             {/* Quick Everyone Bar when 4+ people */}
@@ -1317,7 +1340,7 @@ export function ReachBar({
                     }
                     onCancelEmpty={
                       pin.id === pendingNewId
-                        ? () => removeOriginAt(idx)
+                        ? () => removeOriginAt(idx, false)
                         : undefined
                     }
                   />

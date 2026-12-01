@@ -5,7 +5,7 @@ export const DEMO_PRESETS: PresetScenario[] = [
     id: "date-night",
     title: "Date Night",
     chipLabel: "Date night",
-    vibeLabel: "Candlelit cocktails",
+    vibeLabel: "Cozy wine & drinks",
     subtitle: "18-min drive · South Beach × Little Havana",
     query:
       "Intimate cocktail bar or candlelit dinner spot with warm lighting, easy conversation, and great drinks.",

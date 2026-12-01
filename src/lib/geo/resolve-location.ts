@@ -15,15 +15,27 @@ interface CacheEntry {
 
 const CACHE = new Map<string, CacheEntry>();
 const TTL_MS = 30 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
+
+function cacheSet(key: string, value: ResolvedLocation | null, ttlMs = TTL_MS) {
+  if (CACHE.has(key)) {
+    CACHE.delete(key);
+  } else if (CACHE.size >= MAX_CACHE_ENTRIES) {
+    const oldest = CACHE.keys().next().value;
+    if (oldest) CACHE.delete(oldest);
+  }
+  CACHE.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
 
 function normalize(s: string): string {
-  return s
+  const cleaned = s
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+  return cleaned || s.trim().toLowerCase();
 }
 
 /**
@@ -70,17 +82,22 @@ export async function resolveLocationQuery(
       });
     const top = ranked[0];
     if (top) {
+      const distKm = Math.hypot((top.lat! - biasLat) * 111, (top.lng! - biasLng) * 95);
+      const explicitFlorida = /\b(miami|fl|florida|beach|brickell|wynwood|gables|biscayne|aventura|doral|hialeah|lauderdale|homestead)\b/i.test(
+        query
+      );
       const normLabel = normalize(top.label);
       const normSecondary = normalize(top.secondaryText);
       const strongLocal =
-        normLabel === normQ ||
-        normLabel.startsWith(normQ) ||
-        normQ.startsWith(normLabel) ||
-        `${normLabel} ${normSecondary}`.includes(normQ) ||
-        (top.id.startsWith("hub-") &&
-          normQ
-            .split(" ")
-            .every((w) => `${normLabel} ${normSecondary}`.includes(w)));
+        (distKm < 150 || explicitFlorida) &&
+        (normLabel === normQ ||
+          normLabel.startsWith(normQ) ||
+          normQ.startsWith(normLabel) ||
+          `${normLabel} ${normSecondary}`.includes(normQ) ||
+          (top.id.startsWith("hub-") &&
+            normQ
+              .split(" ")
+              .every((w) => `${normLabel} ${normSecondary}`.includes(w))));
       if (strongLocal) {
         const hit: ResolvedLocation = {
           label: top.label,
@@ -89,7 +106,7 @@ export async function resolveLocationQuery(
           lng: top.lng!,
           provider: "local",
         };
-        CACHE.set(cacheKey, { value: hit, expiresAt: Date.now() + TTL_MS });
+        cacheSet(cacheKey, hit);
         return hit;
       }
     }
@@ -144,7 +161,7 @@ export async function resolveLocationQuery(
             lng: first.location.longitude,
             provider: "google",
           };
-          CACHE.set(cacheKey, { value: hit, expiresAt: Date.now() + TTL_MS });
+          cacheSet(cacheKey, hit);
           return hit;
         }
       }
@@ -195,7 +212,7 @@ export async function resolveLocationQuery(
           lng: Number(first.lon),
           provider: "nominatim",
         };
-        CACHE.set(cacheKey, { value: hit, expiresAt: Date.now() + TTL_MS });
+        cacheSet(cacheKey, hit);
         return hit;
       }
     }
@@ -205,6 +222,6 @@ export async function resolveLocationQuery(
     clearTimeout(timer);
   }
 
-  CACHE.set(cacheKey, { value: null, expiresAt: Date.now() + 60_000 });
+  cacheSet(cacheKey, null, 60_000);
   return null;
 }

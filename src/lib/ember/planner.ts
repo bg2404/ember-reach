@@ -371,9 +371,9 @@ function heuristicParse(input: PlanRequestInput): RawPlannerOutput {
     };
   }
 
-  // Pattern: "<Name> in <Location>" pairs
+  // Pattern: "<Name> in <Location>" pairs (supports comma, "&", "and")
   const pairRegex =
-    /\b([A-Z][a-z]+)\s+(?:is\s+)?(?:in|from|at)\s+([A-Z][a-zA-Z\s'-]{2,32}?)(?=,|\s+and\s+|\s+with\s+|\s+for\s+|\s+—|\s+-|\s+\d+\s*m|\s*$)/g;
+    /\b([A-Z][a-z]+)\s+(?:is\s+)?(?:in|from|at)\s+([A-Z][a-zA-Z\s'-]{2,32}?)(?=,|\s*&\s*|\s+and\s+|\s+with\s+|\s+for\s+|\s+—|\s+-|\s+\d+\s*m|\s*$)/g;
   const pairs: Array<{ name: string; locationQuery: string }> = [];
   let match: RegExpExecArray | null;
   while ((match = pairRegex.exec(text)) !== null) {
@@ -679,6 +679,13 @@ export async function runNaturalLanguagePlanner(
           .filter((t) => t.length > 0)
           .slice(0, 6)
       : input.current.customThemes;
+
+  if (nextOrigins.length === 0) {
+    issues.push({
+      person: "Group",
+      reason: "Please include at least one starting location.",
+    });
+  }
 
   if (issues.length > 0 || (parsed.question && parsed.question.trim().length > 0)) {
     return {

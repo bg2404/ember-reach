@@ -27,6 +27,9 @@ export function BudgetLedger({
   const remaining = Math.max(0, cap - cumulative);
   const pctUsed = Math.min(100, (cumulative / cap) * 100);
   const runCost = budget?.runCostUsd ?? 0;
+  const runLiveCost = budget?.runLiveCostUsd ?? runCost;
+  const hasMixedCache =
+    Boolean(budget) && !mode?.includes("preview") && runLiveCost > 0 && runLiveCost < runCost;
 
   useEffect(() => {
     if (runCost > 0 && runCost !== prevCostRef.current) {
@@ -104,11 +107,14 @@ export function BudgetLedger({
                 <>
                   <div className="font-mono text-[28px] font-medium leading-8 tracking-tight text-fg-1 tabular-nums">
                     {prefix}
-                    {formatUsd(runCost)}
+                    {formatUsd(isPreview ? runCost : runLiveCost)}
                   </div>
                   <div className="mt-1 text-[13px] text-fg-3 tabular-nums">
-                    this search · {triagePlacesCount} places
-                    {totalPhotosCount > 0 ? ` · ${totalPhotosCount} photos` : ""}
+                    {hasMixedCache
+                      ? `charged live · ${formatUsd(runCost - runLiveCost)} saved via local cache`
+                      : `this search · ${triagePlacesCount} places${
+                          totalPhotosCount > 0 ? ` · ${totalPhotosCount} photos` : ""
+                        }`}
                   </div>
                 </>
               )}
@@ -142,15 +148,20 @@ export function BudgetLedger({
             {budget && budget.calls.length > 0 && (
               <div className="border-t border-line pt-3">
                 <div className="space-y-2.5">
-                  {budget.calls.map((c, idx) => (
-                    <div key={c.callId} className="text-[13px]">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="truncate font-medium text-fg-1">
-                          {c.stage === "plan"
-                            ? `Intent plan · ${c.effort}`
-                            : c.stage === "triage"
-                              ? `Triage ${idx + 1} · ${c.effort}`
-                              : `Synthesis · top ${c.batchSize} · ${c.effort}`}
+                  {(() => {
+                    let triageNum = 0;
+                    return budget.calls.map((c) => {
+                      const label =
+                        c.stage === "plan"
+                          ? `Intent plan · ${c.effort}`
+                          : c.stage === "triage"
+                            ? `Triage ${++triageNum} · ${c.effort}`
+                            : `Synthesis · top ${c.batchSize} · ${c.effort}`;
+                      return (
+                        <div key={c.callId} className="text-[13px]">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="truncate font-medium text-fg-1">
+                              {label}
                           {c.cachedTokens > 0 && (
                             <span className="ml-1.5 font-normal text-fg-3">
                               · cached prefix
@@ -174,8 +185,10 @@ export function BudgetLedger({
                         {c.imagesSent > 0 ? ` · ${c.imagesSent} img` : ""} ·{" "}
                         {(c.latencyMs / 1000).toFixed(1)}s
                       </div>
-                    </div>
-                  ))}
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-dashed border-outline pt-2.5 text-[13px] font-medium text-fg-1 tabular-nums">

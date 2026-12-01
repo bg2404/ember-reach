@@ -30,7 +30,7 @@
   --er-ember-fg: #a85a00;
   --er-ember-tint: #feefe3;
   --er-good: #188038;
-  --er-warn: #f29900;
+  --er-warn: #b06000;
   --er-bad: #d93025;
   --er-map-halo: #ffffff;
   --er-scrim: rgba(32, 33, 36, 0.6);
@@ -127,9 +127,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-:focus-visible {
-  outline: 2px solid var(--er-primary);
-  outline-offset: 2px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--er-primary);
+    outline-offset: 2px;
+  }
 }
 
 /* Scrollbars */
@@ -156,11 +158,13 @@ body {
   scrollbar-width: none;
 }
 
-/* Floating chrome helper */
-.er-float {
-  background-color: var(--er-surface);
-  box-shadow: var(--er-e2);
-  border: 1px solid var(--er-float-border);
+/* Floating chrome helper (layered so Tailwind utilities like hover:bg-surface-1 and shadow-e3 win) */
+@layer components {
+  .er-float {
+    background-color: var(--er-surface);
+    box-shadow: var(--er-e2);
+    border: 1px solid var(--er-float-border);
+  }
 }
 
 /* Stage container query for responsive bottom chrome */

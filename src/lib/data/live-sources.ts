@@ -237,7 +237,12 @@ export async function fetchGooglePlacesInBbox(
       priceLevel: priceMap[gp.priceLevel ?? ""] ?? 2,
       rating: gp.rating ?? 4.4,
       reviewCount: gp.userRatingCount ?? 50,
-      hours: gp.regularOpeningHours?.weekdayDescriptions?.[0] || "See listing",
+      hours: (() => {
+        const descs = gp.regularOpeningHours?.weekdayDescriptions;
+        if (!descs || descs.length === 0) return "See listing";
+        const todayMonZero = (new Date().getDay() + 6) % 7;
+        return descs[todayMonZero] || descs[0] || "See listing";
+      })(),
       source: "google" as const,
       website: gp.websiteUri,
       photos:
