@@ -35,7 +35,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) (append `?dev=1` to reveal the developer telemetry bar, live \$10 budget receipt, and data-source controls).
+Open [http://localhost:3000](http://localhost:3000). On `localhost` / dev mode, the live **Muse Ember \$10 receipt ledger** and developer settings are shown automatically (use `?dev=0` to preview the stripped production UI; in production deployments, pass `?dev=1` to reveal them).
 
 - **Zero Google key required for judges:** Ships with an expanded **87-venue Bay Area showcase** spanning **44 neighborhoods** (San Francisco, Oakland, Berkeley, Sausalito, Burlingame, and San Mateo), OpenFreeMap Google-styled Light/Dark vector tiles, and free Valhalla road-network isochrones—plus automatic **Live Google Maps (Light & Dark)** and **Live Google Places** worldwide whenever `GOOGLE_MAPS_API_KEY` / `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` are set.
 - You can also paste `MODEL_API_KEY` directly in the `?dev=1` **API Key** modal for a browser session without editing `.env.local`.

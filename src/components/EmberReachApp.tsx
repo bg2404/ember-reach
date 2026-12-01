@@ -97,7 +97,16 @@ export function EmberReachApp() {
       document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     setTheme(initialTheme);
     const params = new URLSearchParams(window.location.search);
-    setDevMode(params.get("dev") === "1");
+    const devParam = params.get("dev");
+    const host = window.location.hostname;
+    const isLocalhost =
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".local");
+    const isDevEnv = process.env.NODE_ENV === "development";
+    setDevMode(devParam === "1" || (devParam !== "0" && (isLocalhost || isDevEnv)));
     setDemoQueryFlag(params.get("demo") === "1");
   }, []);
 
