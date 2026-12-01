@@ -2,16 +2,18 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowRight,
   Bike,
   Car,
   ChevronDown,
   Clock,
   Flame,
   Footprints,
+  Loader2,
   LocateFixed,
   MapPin,
   Plus,
-  Search,
+  RefreshCw,
   Sparkles,
   Store,
   X,
@@ -20,7 +22,6 @@ import type {
   AnalyzedPlace,
   AutocompleteSuggestion,
   OriginPin,
-  PresetScenario,
   TravelMode,
 } from "@/lib/types";
 import {
@@ -31,24 +32,36 @@ import {
 } from "@/lib/origins";
 import { searchLocalBayAreaIndex } from "@/lib/data/local-places-index";
 
+export interface PlanReceiptBanner {
+  id: number;
+  text: string;
+  isError?: boolean;
+  canUndo?: boolean;
+}
+
 interface ReachBarProps {
   query: string;
+  vibeLabel?: string;
   onQueryChange: (q: string) => void;
   customThemes: string[];
   onCustomThemesChange: (themes: string[]) => void;
-  presets: PresetScenario[];
-  onApplyPreset: (preset: PresetScenario) => void;
   origins: OriginPin[];
   missingOriginIds: string[];
+  pulsedOriginIds: string[];
   onChangeOrigins: (next: OriginPin[], triggerReach?: boolean) => void;
   placing: string | null;
   onArmPlacing: (originId: string | null) => void;
+  onSubmitPrompt: (text: string) => Promise<{ ok: boolean; openDrawer?: boolean }>;
   onSubmitSearch: () => void;
+  stale: boolean;
+  isPlanning: boolean;
   isRunning: boolean;
   theme: "light" | "dark";
   currentPlaces: AnalyzedPlace[];
   onSelectVenueDirect: (placeId: string) => void;
-  collapsedScrollTrigger?: number;
+  planReceipt: PlanReceiptBanner | null;
+  onUndoPlan: () => void;
+  onDismissReceipt: () => void;
 }
 
 const MODES: Array<{ id: TravelMode; label: string; icon: React.ReactNode }> = [
@@ -57,16 +70,15 @@ const MODES: Array<{ id: TravelMode; label: string; icon: React.ReactNode }> = [
   { id: "auto", label: "Drive", icon: <Car className="h-4 w-4" /> },
 ];
 
-const VIBE_SUGGESTIONS = [
-  "Intimate cocktail bar with warm lighting and easy conversation",
-  "Quiet coffee shop with cafecito, outlets, and fast Wi-Fi",
-  "Sunny beachfront brunch patio with standout pastries",
-  "Lively dinner spot for a crew of four with outdoor seating",
-  "Scenic waterfront restaurant with sunset views and cocktails",
-  "Late-night patio lounge with live music and craft drinks",
-  "Casual lunch spot with large tables and fast service",
-  "Cozy wine bar with low noise for catching up",
+const TRY_SAYING_EXAMPLES = [
+  "Jason in South Beach & Lucia in Little Havana, 15m drive, candlelit wine bar",
+  "Switch to rooftop tacos with waterfront views",
+  "Add Raul driving 20 min from Key Biscayne",
 ];
+
+function shortPlaceName(label: string): string {
+  return label.replace(/\s*\([^)]*\)/g, "").trim();
+}
 
 function modeShortIcon(mode: TravelMode) {
   if (mode === "pedestrian") return <Footprints className="h-3.5 w-3.5" />;
@@ -701,37 +713,60 @@ function OriginComboboxRow({
 
 export function ReachBar({
   query,
+  vibeLabel,
   onQueryChange,
   customThemes,
   onCustomThemesChange,
-  presets,
-  onApplyPreset,
   origins,
   missingOriginIds,
+  pulsedOriginIds,
   onChangeOrigins,
   placing,
   onArmPlacing,
+  onSubmitPrompt,
   onSubmitSearch,
+  stale,
+  isPlanning,
   isRunning,
   theme,
   currentPlaces,
   onSelectVenueDirect,
+  planReceipt,
+  onUndoPlan,
+  onDismissReceipt,
 }: ReachBarProps) {
+  const [promptDraft, setPromptDraft] = useState("");
   const [omniFocused, setOmniFocused] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [themeDraft, setThemeDraft] = useState("");
-  const [stackExpanded, setStackExpanded] = useState(false);
   const [pendingNewId, setPendingNewId] = useState<string | null>(null);
+  const [flashedOriginId, setFlashedOriginId] = useState<string | null>(null);
+  const [receiptPaused, setReceiptPaused] = useState(false);
+
   const omniRef = useRef<HTMLDivElement | null>(null);
+  const promptInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
   const isDark = theme === "dark";
+  const busy = isPlanning || isRunning;
   const missingSet = useMemo(() => new Set(missingOriginIds), [missingOriginIds]);
+  const pulsedSet = useMemo(() => new Set(pulsedOriginIds), [pulsedOriginIds]);
 
-  // Auto-expand stack when adding a person, placing a pin, or when someone is excluded
+  // Auto-open manual drawer ONLY for pin placement or a newly added empty person
   useEffect(() => {
-    if (placing || pendingNewId || missingOriginIds.length > 0) {
-      setStackExpanded(true);
+    if (placing || pendingNewId) {
+      setDrawerOpen(true);
     }
-  }, [placing, pendingNewId, missingOriginIds.length]);
+  }, [placing, pendingNewId]);
+
+  // 8-second auto-dismiss for the in-place receipt banner (pauses on hover/focus)
+  useEffect(() => {
+    if (!planReceipt || receiptPaused) return;
+    const t = setTimeout(() => {
+      onDismissReceipt();
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [planReceipt, receiptPaused, onDismissReceipt]);
 
   useEffect(() => {
     if (!omniFocused) return;
@@ -741,7 +776,11 @@ export function ReachBar({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOmniFocused(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOmniFocused(false);
+        promptInputRef.current?.blur();
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -767,13 +806,12 @@ export function ReachBar({
       label: "",
       lat: refPin?.lat ?? 25.7743,
       lng: refPin?.lng ?? -80.1937,
-      mode: refPin?.mode ?? "pedestrian",
-      minutes: refPin?.minutes ?? 15,
+      mode: refPin?.mode ?? "auto",
+      minutes: refPin?.minutes ?? 18,
       reverse: false,
     };
     setPendingNewId(nextLetter);
-    setStackExpanded(true);
-    // Do NOT trigger isochrone until a location is actually chosen
+    setDrawerOpen(true);
     onChangeOrigins([...origins, blank], false);
   };
 
@@ -790,7 +828,6 @@ export function ReachBar({
     const copy = origins.map((o, i) =>
       i === idx ? { ...o, name: rawName } : o
     );
-    // Instant local rename — does not re-fetch isochrone or mark results stale
     onChangeOrigins(copy, false);
   };
 
@@ -810,107 +847,142 @@ export function ReachBar({
     onChangeOrigins(next, true);
   };
 
-  // Omnibox typeahead suggestions (vibe completions + matching current venues)
-  const omniMatches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return { vibes: [] as string[], venues: [] as AnalyzedPlace[] };
-    const vibes = VIBE_SUGGESTIONS.filter((v) =>
-      v.toLowerCase().includes(q)
-    ).slice(0, 3);
-    const venues = currentPlaces
+  const openDrawerToOrigin = (originId?: string) => {
+    onDismissReceipt();
+    setDrawerOpen(true);
+    if (originId) {
+      setFlashedOriginId(originId);
+      requestAnimationFrame(() => {
+        rowRefs.current.get(originId)?.scrollIntoView({ block: "nearest" });
+      });
+      setTimeout(() => {
+        setFlashedOriginId((prev) => (prev === originId ? null : prev));
+      }, 1000);
+    }
+  };
+
+  const handlePromptFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOmniFocused(false);
+    const trimmed = promptDraft.trim();
+    if (!trimmed) {
+      if (stale && !busy) {
+        setDrawerOpen(false);
+        onSubmitSearch();
+      }
+      return;
+    }
+    const res = await onSubmitPrompt(trimmed);
+    if (res.ok) {
+      setPromptDraft("");
+      setDrawerOpen(Boolean(res.openDrawer));
+    } else if (res.openDrawer) {
+      setDrawerOpen(true);
+    }
+  };
+
+  const matchingVenues = useMemo(() => {
+    const q = promptDraft.trim().toLowerCase();
+    if (!q) return [] as AnalyzedPlace[];
+    return currentPlaces
       .filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
           p.neighborhood.toLowerCase().includes(q)
       )
       .slice(0, 2);
-    return { vibes, venues };
-  }, [query, currentPlaces]);
+  }, [promptDraft, currentPlaces]);
 
-  const allNamed = origins.every((o) => o.label.trim().length > 0);
-  const showCollapsedSummary = origins.length >= 4 && allNamed && !stackExpanded;
-
-  const minMin = Math.min(...origins.map((o) => o.minutes));
-  const maxMin = Math.max(...origins.map((o) => o.minutes));
-  const biasPin = origins[0] ?? { lat: 37.7749, lng: -122.4194 };
+  const biasPin = origins[0] ?? { lat: 25.7743, lng: -80.1937 };
+  const hasPromptText = promptDraft.trim().length > 0;
 
   return (
     <div className="relative">
-      {/* Real <input> Omnibox (48px pill) */}
+      {/* 1. AI-First Natural-Language Prompt Pill (48px) */}
       <div className="px-4 pt-3" ref={omniRef}>
         <div className="relative">
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setOmniFocused(false);
-              if (origins.length >= 4) setStackExpanded(false);
-              onSubmitSearch();
-            }}
+            onSubmit={handlePromptFormSubmit}
             className="er-float flex h-12 items-center rounded-full pl-3.5 pr-1"
           >
             <Flame
-              className="mr-2.5 h-6 w-6 shrink-0 text-ember"
+              className="mr-2.5 h-5 w-5 shrink-0 text-ember"
               aria-hidden="true"
             />
             <input
+              ref={promptInputRef}
               type="text"
-              value={query}
+              value={promptDraft}
               onFocus={() => setOmniFocused(true)}
-              onChange={(e) => onQueryChange(e.target.value)}
-              placeholder="Search vibe, Wi-Fi, patio, noise…"
+              onChange={(e) => {
+                setPromptDraft(e.target.value);
+                if (planReceipt) onDismissReceipt();
+              }}
+              placeholder="Who's meeting, where, and the vibe…"
               className="min-w-0 flex-1 bg-transparent text-[15px] leading-5 text-fg-1 placeholder:text-fg-3 focus:outline-none"
             />
-            {query && (
+            {promptDraft && !busy && (
               <button
                 type="button"
-                onClick={() => onQueryChange("")}
-                aria-label="Clear query"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-3 hover:bg-surface-2 hover:text-fg-1"
+                onClick={() => setPromptDraft("")}
+                aria-label="Clear input"
+                className="mr-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-3 hover:bg-surface-2 hover:text-fg-1"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
-            <span className="mx-1 h-6 w-px bg-line" aria-hidden="true" />
             <button
               type="submit"
-              disabled={isRunning}
-              aria-label="Search reachable places"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-primary transition hover:bg-surface-2 disabled:opacity-60"
+              disabled={busy || (!hasPromptText && !stale)}
+              aria-label={
+                busy
+                  ? "Working"
+                  : hasPromptText
+                    ? "Plan it"
+                    : stale
+                      ? "Update results"
+                      : "Type a plan"
+              }
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
+                busy
+                  ? "bg-primary-tint text-on-primary-tint"
+                  : hasPromptText || stale
+                    ? "bg-primary text-on-primary hover:bg-primary-hover"
+                    : "text-fg-off"
+              }`}
             >
-              <Search className={`h-5 w-5 ${isRunning ? "animate-pulse" : ""}`} />
+              {busy ? (
+                <Loader2 className="h-4.5 w-4.5 animate-spin" />
+              ) : !hasPromptText && stale ? (
+                <RefreshCw className="h-4 w-4" />
+              ) : (
+                <ArrowRight className="h-4.5 w-4.5" />
+              )}
             </button>
           </form>
 
-          {/* Omnibox Typeahead Dropdown */}
+          {/* Clean Prompt Dropdown: Try saying + Jump to current venues */}
           {omniFocused && (
             <div className="er-float absolute inset-x-0 top-14 z-30 overflow-hidden rounded-2xl shadow-e3">
-              {!query.trim() ? (
+              {!hasPromptText ? (
                 <div className="p-2">
-                  <div className="px-2 py-1 text-xs font-medium text-fg-3">
-                    Try a scenario
+                  <div className="px-2.5 py-1 text-xs font-medium text-fg-3">
+                    Try saying
                   </div>
-                  {presets.map((preset) => (
+                  {TRY_SAYING_EXAMPLES.map((example) => (
                     <button
-                      key={preset.id}
+                      key={example}
                       type="button"
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
+                        setPromptDraft(example);
                         setOmniFocused(false);
-                        onApplyPreset(preset);
+                        promptInputRef.current?.focus();
                       }}
-                      className="flex h-12 w-full items-center gap-3 rounded-lg px-2 text-left hover:bg-surface-1"
+                      className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-fg-2 hover:bg-surface-1 hover:text-fg-1"
                     >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-fg-2">
-                        <Sparkles className="h-4 w-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium text-fg-1">
-                          {preset.title}
-                        </div>
-                        <div className="truncate text-xs text-fg-3">
-                          {preset.subtitle}
-                        </div>
-                      </div>
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-ember" />
+                      <span className="line-clamp-2">{example}</span>
                     </button>
                   ))}
                 </div>
@@ -919,253 +991,379 @@ export function ReachBar({
                   <button
                     type="button"
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      setOmniFocused(false);
-                      onSubmitSearch();
+                    onClick={(e) => {
+                      handlePromptFormSubmit(e);
                     }}
-                    className="flex h-11 w-full items-center gap-3 rounded-lg px-2.5 text-left text-sm font-medium text-fg-1 hover:bg-surface-1"
+                    className="flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-fg-1 hover:bg-surface-1"
                   >
-                    <Search className="h-4 w-4 shrink-0 text-primary" />
+                    <Sparkles className="h-4 w-4 shrink-0 text-ember" />
                     <span className="truncate">
-                      Search &ldquo;{query.trim()}&rdquo;
+                      Plan &ldquo;{promptDraft.trim()}&rdquo;
                     </span>
                   </button>
 
-                  {omniMatches.vibes.map((vibe) => (
-                    <button
-                      key={vibe}
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        onQueryChange(vibe);
-                        setOmniFocused(false);
-                        onSubmitSearch();
-                      }}
-                      className="flex h-10 w-full items-center gap-3 rounded-lg px-2.5 text-left text-[13px] text-fg-2 hover:bg-surface-1"
-                    >
-                      <Sparkles className="h-4 w-4 shrink-0 text-ember" />
-                      <span className="truncate">{vibe}</span>
-                    </button>
-                  ))}
-
-                  {omniMatches.venues.map((v) => (
-                    <button
-                      key={v.id}
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        setOmniFocused(false);
-                        onSelectVenueDirect(v.id);
-                      }}
-                      className="flex h-11 w-full items-center gap-3 rounded-lg px-2.5 text-left hover:bg-surface-1"
-                    >
-                      <Store className="h-4 w-4 shrink-0 text-fg-3" />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium text-fg-1">
-                          {v.name}
-                        </div>
-                        <div className="truncate text-xs text-fg-3">
-                          {v.neighborhood} · {v.matchScore}% match
-                        </div>
+                  {matchingVenues.length > 0 && (
+                    <div className="mt-1 border-t border-line pt-1">
+                      <div className="px-2.5 py-0.5 text-xs font-medium text-fg-3">
+                        Jump to
                       </div>
-                    </button>
-                  ))}
+                      {matchingVenues.map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setOmniFocused(false);
+                            onSelectVenueDirect(v.id);
+                          }}
+                          className="flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left hover:bg-surface-1"
+                        >
+                          <Store className="h-4 w-4 shrink-0 text-fg-3" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-medium text-fg-1">
+                              {v.name}
+                            </div>
+                            <div className="truncate text-xs text-fg-3">
+                              {v.neighborhood} · {v.matchScore}% match
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-
-              {/* Must-haves chip row in dropdown footer */}
-              <div className="border-t border-line bg-surface-1 px-3 py-2.5">
-                <div className="mb-1.5 text-xs font-medium text-fg-3">
-                  Must-haves
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {customThemes.map((t) => (
-                    <span
-                      key={t}
-                      className="inline-flex h-7 items-center gap-1 rounded-full border border-outline bg-surface px-2.5 text-xs font-medium text-fg-1"
-                    >
-                      <span>{t}</span>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() =>
-                          onCustomThemesChange(
-                            customThemes.filter((x) => x !== t)
-                          )
-                        }
-                        aria-label={`Remove ${t}`}
-                        className="text-fg-3 hover:text-fg-1"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </span>
-                  ))}
-                  <input
-                    type="text"
-                    value={themeDraft}
-                    onChange={(e) => setThemeDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        addTheme();
-                      }
-                    }}
-                    placeholder="+ Add theme"
-                    className="h-7 w-28 rounded-full border border-dashed border-outline bg-surface px-2.5 text-xs text-fg-1 placeholder:text-fg-3 focus:border-primary focus:outline-none"
-                  />
-                </div>
-              </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* N-Person Origin Stack */}
-      <div className="mt-2 border-b border-line px-4 pb-2">
-        {showCollapsedSummary ? (
-          <button
-            type="button"
-            onClick={() => setStackExpanded(true)}
-            className="flex h-11 w-full items-center justify-between gap-2 rounded-lg px-1 text-left transition hover:bg-surface-1"
-          >
-            <div className="flex items-center gap-2.5">
-              <div className="flex items-center -space-x-1.5">
-                {origins.slice(0, 5).map((o, idx) => {
+      {/* 2. Collapsed Plan Summary Strip OR Expanded Manual Override Drawer */}
+      <div className="mt-2.5 border-b border-line px-4 pb-2.5">
+        {!drawerOpen ? (
+          <div className="space-y-2">
+            {/* Row A: Scrollable Person Chips */}
+            <div
+              className="overflow-hidden"
+              style={{
+                maskImage:
+                  "linear-gradient(to right, black calc(100% - 18px), transparent 100%)",
+                WebkitMaskImage:
+                  "linear-gradient(to right, black calc(100% - 18px), transparent 100%)",
+              }}
+            >
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto py-0.5 pr-4">
+                {origins.map((o, idx) => {
                   const chip = originChipCss(idx, isDark);
+                  const compact = origins.length >= 3;
+                  const shortPlace = shortPlaceName(o.label);
+                  const who = originDisplayName(o);
+                  const excluded = missingSet.has(o.id);
+                  const pulsed = pulsedSet.has(o.id);
                   return (
-                    <span
-                      key={o.id}
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ring-2 ring-surface"
-                      style={{
-                        backgroundColor: chip.backgroundColor,
-                        color: chip.color,
-                        border:
-                          chip.borderWidth !== "0px"
-                            ? `${chip.borderWidth} solid ${chip.borderColor}`
-                            : undefined,
-                      }}
+                    <button
+                      key={`${o.id}-${idx}`}
+                      type="button"
+                      onClick={() => openDrawerToOrigin(o.id)}
+                      title={`${who}${o.label ? ` · ${o.label}` : ""} · ${o.minutes} min`}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-outline bg-surface pl-1.5 pr-2.5 text-[13px] text-fg-1 transition hover:bg-surface-1 ${
+                        excluded
+                          ? "ring-1 ring-warn"
+                          : pulsed
+                            ? "ring-2 ring-ember/60"
+                            : ""
+                      }`}
                     >
-                      {o.id}
-                    </span>
+                      <span
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                        style={{
+                          backgroundColor: chip.backgroundColor,
+                          color: chip.color,
+                          border:
+                            chip.borderWidth !== "0px"
+                              ? `${chip.borderWidth} solid ${chip.borderColor}`
+                              : undefined,
+                        }}
+                      >
+                        {o.id}
+                      </span>
+                      {o.name?.trim() && (
+                        <span className="max-w-[68px] truncate font-medium">
+                          {o.name.trim()}
+                        </span>
+                      )}
+                      {!compact && shortPlace && (
+                        <span className="max-w-[104px] truncate text-fg-2">
+                          {o.name?.trim() ? `· ${shortPlace}` : shortPlace}
+                        </span>
+                      )}
+                      <span className="inline-flex shrink-0 items-center gap-0.5 text-xs text-fg-3 tabular-nums">
+                        {modeShortIcon(o.mode)}
+                        <span>{o.minutes}m</span>
+                      </span>
+                    </button>
                   );
                 })}
-                {origins.length > 5 && (
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-surface-2 text-xs font-medium text-fg-2 ring-2 ring-surface">
-                    +{origins.length - 5}
-                  </span>
-                )}
-              </div>
-              <span className="truncate text-sm font-medium text-fg-1 tabular-nums">
-                {(() => {
-                  const named = origins
-                    .map((o) => o.name?.trim())
-                    .filter((n): n is string => Boolean(n));
-                  const who =
-                    named.length > 0
-                      ? named.length <= 2
-                        ? named.join(", ") +
-                          (origins.length > named.length
-                            ? ` +${origins.length - named.length}`
-                            : "")
-                        : `${named.slice(0, 2).join(", ")} +${origins.length - 2}`
-                      : `${origins.length} people`;
-                  const span =
-                    minMin === maxMin
-                      ? `${minMin} min`
-                      : `${minMin}–${maxMin} min`;
-                  return `${who} · ${span}`;
-                })()}
-              </span>
-            </div>
-            <ChevronDown className="h-4 w-4 text-fg-3" />
-          </button>
-        ) : (
-          <div>
-            {/* Quick Everyone Bar when 4+ people are expanded */}
-            {origins.length >= 4 && (
-              <div className="mb-1 flex items-center justify-between px-1 text-xs text-fg-3">
-                <div className="flex items-center gap-1.5">
-                  <span>Everyone:</span>
-                  {(["pedestrian", "bicycle", "auto"] as TravelMode[]).map(
-                    (m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() =>
-                          applyAllModeAndTime(m, origins[0]?.minutes ?? 15)
-                        }
-                        className="rounded-full px-2 py-0.5 text-xs font-medium text-fg-2 hover:bg-surface-2 hover:text-fg-1"
-                      >
-                        {m === "pedestrian"
-                          ? "Walk"
-                          : m === "bicycle"
-                            ? "Bike"
-                            : "Drive"}
-                      </button>
-                    )
-                  )}
-                </div>
-                {allNamed && (
+                {origins.length < MAX_ORIGINS && (
                   <button
                     type="button"
-                    onClick={() => setStackExpanded(false)}
-                    className="font-medium text-primary hover:underline"
+                    onClick={addPerson}
+                    aria-label="Add person"
+                    title="Add person"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-outline text-fg-3 transition hover:bg-surface-1 hover:text-fg-1"
                   >
-                    Done
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Row B: Either 8s In-Place AI Receipt OR Vibe + Must-haves + Edit */}
+            {planReceipt ? (
+              <div
+                onMouseEnter={() => setReceiptPaused(true)}
+                onMouseLeave={() => setReceiptPaused(false)}
+                aria-label={`Muse Ember updated your plan: ${planReceipt.text}`}
+                className="flex h-6 items-center justify-between gap-2 text-[13px]"
+              >
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <Sparkles
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      planReceipt.isError ? "text-fg-3" : "text-ember"
+                    }`}
+                  />
+                  <span
+                    className={`truncate ${
+                      planReceipt.isError ? "text-fg-3" : "text-fg-2"
+                    }`}
+                  >
+                    {planReceipt.text}
+                  </span>
+                </div>
+                {planReceipt.canUndo ? (
+                  <button
+                    type="button"
+                    onClick={onUndoPlan}
+                    className="shrink-0 text-[13px] font-medium text-primary hover:underline"
+                  >
+                    Undo
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openDrawerToOrigin()}
+                    className="shrink-0 text-[13px] font-medium text-primary hover:underline"
+                  >
+                    Edit
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex h-6 items-center justify-between gap-2 text-[13px]">
+                <button
+                  type="button"
+                  onClick={() => openDrawerToOrigin()}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                >
+                  <span className="min-w-[84px] truncate font-medium text-fg-1">
+                    {vibeLabel || query}
+                  </span>
+                  {customThemes.slice(0, 2).map((t) => (
+                    <span
+                      key={t}
+                      className="inline-flex h-6 max-w-[96px] shrink-0 items-center truncate rounded-full bg-surface-2 px-2 text-xs text-fg-2"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                  {customThemes.length > 2 && (
+                    <span className="shrink-0 text-xs text-fg-3 tabular-nums">
+                      +{customThemes.length - 2}
+                    </span>
+                  )}
+                </button>
+                {stale ? (
+                  <button
+                    type="button"
+                    onClick={onSubmitSearch}
+                    className="shrink-0 text-[13px] font-medium text-primary hover:underline"
+                  >
+                    Update
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openDrawerToOrigin()}
+                    className="shrink-0 text-[13px] font-medium text-primary hover:underline"
+                  >
+                    Edit
                   </button>
                 )}
               </div>
             )}
+          </div>
+        ) : (
+          /* Expanded Manual Override Drawer (flat on sidebar surface, no double chrome) */
+          <div className="space-y-2.5">
+            {/* Full Vibe Query Input */}
+            <div className="flex h-9 items-center gap-2 rounded-lg bg-surface-1 px-2.5">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-ember" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => onQueryChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    setDrawerOpen(false);
+                    onSubmitSearch();
+                  }
+                }}
+                placeholder="What's the vibe?"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-fg-1 placeholder:text-fg-off focus:outline-none"
+              />
+            </div>
 
-            {/* Scrollable rows (up to 5 visible rows = 220px) */}
-            <div className="max-h-[220px] space-y-0.5 overflow-y-auto">
+            {/* Must-Haves Chips + Inline Add */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {customThemes.map((t) => (
+                <span
+                  key={t}
+                  className="inline-flex h-7 items-center gap-1 rounded-full border border-outline bg-surface px-2.5 text-xs font-medium text-fg-1"
+                >
+                  <span>{t}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCustomThemesChange(customThemes.filter((x) => x !== t))
+                    }
+                    aria-label={`Remove ${t}`}
+                    className="text-fg-3 hover:text-fg-1"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+              <input
+                type="text"
+                value={themeDraft}
+                onChange={(e) => setThemeDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addTheme();
+                  }
+                }}
+                placeholder="+ Add must-have"
+                className="h-7 w-32 rounded-full border border-dashed border-outline bg-surface px-2.5 text-xs text-fg-1 placeholder:text-fg-3 focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            {/* Quick Everyone Bar when 4+ people */}
+            {origins.length >= 4 && (
+              <div className="flex items-center gap-1.5 px-1 text-xs text-fg-3">
+                <span>Everyone:</span>
+                {(["pedestrian", "bicycle", "auto"] as TravelMode[]).map(
+                  (m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() =>
+                        applyAllModeAndTime(m, origins[0]?.minutes ?? 18)
+                      }
+                      className="rounded-full px-2 py-0.5 text-xs font-medium text-fg-2 hover:bg-surface-2 hover:text-fg-1"
+                    >
+                      {m === "pedestrian"
+                        ? "Walk"
+                        : m === "bicycle"
+                          ? "Bike"
+                          : "Drive"}
+                    </button>
+                  )
+                )}
+              </div>
+            )}
+
+            {/* Scrollable People Rows (capped at 176px) */}
+            <div className="max-h-[176px] space-y-0.5 overflow-y-auto">
               {origins.map((pin, idx) => (
-                <OriginComboboxRow
+                <div
                   key={`${pin.id}-${idx}`}
-                  pin={pin}
-                  index={idx}
-                  total={origins.length}
-                  isDark={isDark}
-                  isPlacing={placing === pin.id}
-                  isExcluded={missingSet.has(pin.id)}
-                  autoFocusEmpty={pin.id === pendingNewId}
-                  biasLat={biasPin.lat}
-                  biasLng={biasPin.lng}
-                  onCommitOrigin={(next) => updateOriginAt(idx, next)}
-                  onRenameOrigin={(name) => renameOriginAt(idx, name)}
-                  onRemove={
-                    origins.length > 1 ? () => removeOriginAt(idx) : undefined
-                  }
-                  onArmPlacing={() =>
-                    onArmPlacing(placing === pin.id ? null : pin.id)
-                  }
-                  onCancelEmpty={
-                    pin.id === pendingNewId
-                      ? () => removeOriginAt(idx)
-                      : undefined
-                  }
-                />
+                  ref={(el) => {
+                    if (el) rowRefs.current.set(pin.id, el);
+                    else rowRefs.current.delete(pin.id);
+                  }}
+                  className={`rounded-lg transition-colors duration-300 ${
+                    flashedOriginId === pin.id ? "bg-surface-1" : ""
+                  }`}
+                >
+                  <OriginComboboxRow
+                    pin={pin}
+                    index={idx}
+                    total={origins.length}
+                    isDark={isDark}
+                    isPlacing={placing === pin.id}
+                    isExcluded={missingSet.has(pin.id)}
+                    autoFocusEmpty={pin.id === pendingNewId}
+                    biasLat={biasPin.lat}
+                    biasLng={biasPin.lng}
+                    onCommitOrigin={(next) => updateOriginAt(idx, next)}
+                    onRenameOrigin={(name) => renameOriginAt(idx, name)}
+                    onRemove={
+                      origins.length > 1 ? () => removeOriginAt(idx) : undefined
+                    }
+                    onArmPlacing={() =>
+                      onArmPlacing(placing === pin.id ? null : pin.id)
+                    }
+                    onCancelEmpty={
+                      pin.id === pendingNewId
+                        ? () => removeOriginAt(idx)
+                        : undefined
+                    }
+                  />
+                </div>
               ))}
             </div>
 
-            {/* Pinned Add Person Row (outside scroller) */}
-            <button
-              type="button"
-              disabled={origins.length >= MAX_ORIGINS}
-              onClick={addPerson}
-              className="mt-1 flex h-10 w-full items-center gap-2.5 rounded-lg px-1 text-[13px] font-medium text-fg-3 transition hover:bg-surface-1 hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed border-outline text-fg-3">
-                <Plus className="h-3.5 w-3.5" />
-              </span>
-              <span>
-                {origins.length >= MAX_ORIGINS
-                  ? `Up to ${MAX_ORIGINS} people`
-                  : origins.length === 1
-                    ? "Add a person — find a fair midpoint"
-                    : "Add another person"}
-              </span>
-            </button>
+            {/* Footer: Add Person + Done / Update Results */}
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                disabled={origins.length >= MAX_ORIGINS}
+                onClick={addPerson}
+                className="flex h-9 items-center gap-2 rounded-lg px-1.5 text-[13px] font-medium text-fg-3 transition hover:bg-surface-1 hover:text-fg-1 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-dashed border-outline text-fg-3">
+                  <Plus className="h-3 w-3" />
+                </span>
+                <span>
+                  {origins.length >= MAX_ORIGINS
+                    ? `Up to ${MAX_ORIGINS} people`
+                    : "Add person"}
+                </span>
+              </button>
+
+              {stale ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    onSubmitSearch();
+                  }}
+                  className="h-8 rounded-full bg-primary px-3.5 text-[13px] font-medium text-on-primary transition hover:bg-primary-hover"
+                >
+                  Update results
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(false)}
+                  className="h-8 rounded-full px-3 text-[13px] font-medium text-primary hover:bg-surface-1"
+                >
+                  Done
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

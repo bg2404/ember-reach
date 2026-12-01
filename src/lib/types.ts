@@ -93,7 +93,7 @@ export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
 
 export interface UsageRecord {
   callId: string;
-  stage: "triage" | "synthesis";
+  stage: "plan" | "triage" | "synthesis";
   effort: ReasoningEffort;
   batchSize: number;
   imagesSent: number;
@@ -161,11 +161,13 @@ export interface PresetScenario {
   id: string;
   title: string;
   chipLabel?: string;
+  vibeLabel?: string;
   subtitle: string;
   query: string;
   customThemes: string[];
   origins: OriginPin[];
   includeVision: boolean;
+  isCustom?: boolean;
 }
 
 export interface SynthesisSummary {

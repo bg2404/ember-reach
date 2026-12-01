@@ -146,9 +146,11 @@ export function BudgetLedger({
                     <div key={c.callId} className="text-[13px]">
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="truncate font-medium text-fg-1">
-                          {c.stage === "triage"
-                            ? `Triage ${idx + 1} · ${c.effort}`
-                            : `Synthesis · top ${c.batchSize} · ${c.effort}`}
+                          {c.stage === "plan"
+                            ? `Intent plan · ${c.effort}`
+                            : c.stage === "triage"
+                              ? `Triage ${idx + 1} · ${c.effort}`
+                              : `Synthesis · top ${c.batchSize} · ${c.effort}`}
                           {c.cachedTokens > 0 && (
                             <span className="ml-1.5 font-normal text-fg-3">
                               · cached prefix

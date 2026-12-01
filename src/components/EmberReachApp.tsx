@@ -21,16 +21,90 @@ import type {
   Place,
   PresetScenario,
   SynthesisSummary,
+  UsageRecord,
 } from "@/lib/types";
 import { DEMO_PRESETS } from "@/lib/data/presets";
 import { originDisplayName } from "@/lib/origins";
 import { haversineKm } from "@/lib/geo/filter";
-import { formatUsd } from "@/lib/ember/pricing";
+import { buildBudgetSummary, formatUsd } from "@/lib/ember/pricing";
 import { MapView } from "@/components/MapView";
 import { PlaceCard, PlaceDetailView } from "@/components/PlaceCard";
 import { BudgetLedger } from "@/components/BudgetLedger";
-import { ReachBar } from "@/components/ReachBar";
+import { ReachBar, type PlanReceiptBanner } from "@/components/ReachBar";
+import { PresetRail } from "@/components/PresetRail";
 import { SettingsMenu } from "@/components/SettingsMenu";
+
+const CUSTOM_PRESETS_KEY = "emberreach-custom-presets";
+
+interface PlanSnapshot {
+  origins: OriginPin[];
+  query: string;
+  customThemes: string[];
+  activePresetId: string;
+}
+
+function summarizePlanDiff(
+  prev: PlanSnapshot,
+  next: { origins: OriginPin[]; query: string; customThemes: string[] },
+  fallback: string
+): { text: string; changedOriginIds: string[] } {
+  const prevById = new Map(prev.origins.map((o) => [o.id, o]));
+  const changedOriginIds: string[] = [];
+  const clauses: string[] = [];
+
+  // Added or updated people
+  for (const o of next.origins) {
+    const old = prevById.get(o.id);
+    if (!old) {
+      changedOriginIds.push(o.id);
+      const place = o.label.replace(/\s*\([^)]*\)/g, "").trim();
+      clauses.push(`Added ${originDisplayName(o)} · ${place}`);
+    } else if (
+      old.label !== o.label ||
+      old.mode !== o.mode ||
+      old.minutes !== o.minutes ||
+      old.name !== o.name
+    ) {
+      changedOriginIds.push(o.id);
+      const modeWord =
+        o.mode === "pedestrian" ? "walk" : o.mode === "bicycle" ? "bike" : "drive";
+      if (old.label !== o.label) {
+        const place = o.label.replace(/\s*\([^)]*\)/g, "").trim();
+        clauses.push(`${originDisplayName(o)} → ${place}`);
+      } else {
+        clauses.push(`${originDisplayName(o)} → ${o.minutes} min ${modeWord}`);
+      }
+    }
+  }
+
+  // Removed people
+  const nextIds = new Set(next.origins.map((o) => o.id));
+  for (const old of prev.origins) {
+    if (!nextIds.has(old.id)) {
+      clauses.push(`Removed ${originDisplayName(old)}`);
+    }
+  }
+
+  // Vibe change
+  if (next.query.trim() !== prev.query.trim()) {
+    const shortQ =
+      next.query.length > 42 ? `${next.query.slice(0, 40).trim()}…` : next.query;
+    clauses.push(
+      clauses.length === 0 ? `Vibe → ${shortQ}` : shortQ
+    );
+  }
+
+  if (clauses.length === 0) {
+    return { text: fallback, changedOriginIds };
+  }
+  if (clauses.length <= 2) {
+    return { text: clauses.join(" · "), changedOriginIds };
+  }
+  return {
+    text: `${clauses.slice(0, 2).join(" · ")} +${clauses.length - 2} more`,
+    changedOriginIds,
+  };
+}
 
 interface ServerConfig {
   hasModelApiKey: boolean;
@@ -54,8 +128,12 @@ export function EmberReachApp() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    msg: string;
+    undo?: () => void;
+  } | null>(null);
 
+  const [customPresets, setCustomPresets] = useState<PresetScenario[]>([]);
   const [activePresetId, setActivePresetId] = useState<string>(initial.id);
   const [origins, setOrigins] = useState<OriginPin[]>(initial.origins);
   const [placing, setPlacing] = useState<string | null>(null);
@@ -76,12 +154,17 @@ export function EmberReachApp() {
     null
   );
 
+  const [isPlanning, setIsPlanning] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
-  const [phase, setPhase] = useState<"idle" | "reach" | "triage" | "synthesis">(
-    "idle"
-  );
+  const [phase, setPhase] = useState<
+    "idle" | "plan" | "reach" | "triage" | "synthesis"
+  >("idle");
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [planReceipt, setPlanReceipt] = useState<PlanReceiptBanner | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<PlanSnapshot | null>(null);
+  const [pulsedOriginIds, setPulsedOriginIds] = useState<string[]>([]);
 
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [hoveredPlaceId, setHoveredPlaceId] = useState<string | null>(null);
@@ -92,6 +175,8 @@ export function EmberReachApp() {
   const reachAbortRef = useRef<AbortController | null>(null);
   const reachDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activePlannerUsageRef = useRef<UsageRecord | null>(null);
 
   useEffect(() => {
     const initialTheme =
@@ -109,6 +194,35 @@ export function EmberReachApp() {
     const isDevEnv = process.env.NODE_ENV === "development";
     setDevMode(devParam === "1" || (devParam !== "0" && (isLocalhost || isDevEnv)));
     setDemoQueryFlag(params.get("demo") === "1");
+
+    // Hydrate saved custom presets from localStorage
+    try {
+      const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setCustomPresets(parsed.slice(0, 8));
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const persistCustomPresets = useCallback((next: PresetScenario[]) => {
+    setCustomPresets(next);
+    try {
+      localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const pulseChips = useCallback((ids: string[]) => {
+    if (ids.length === 0) return;
+    setPulsedOriginIds(ids);
+    if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = setTimeout(() => setPulsedOriginIds([]), 1200);
   }, []);
 
   const updateTheme = useCallback((next: "light" | "dark") => {
@@ -121,11 +235,17 @@ export function EmberReachApp() {
     }
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToastMsg(null), 2600);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, opts?: { durationMs?: number; undo?: () => void }) => {
+      setToast({ msg, undo: opts?.undo });
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(
+        () => setToast(null),
+        opts?.durationMs ?? 2600
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     if (!placing) return;
@@ -183,12 +303,29 @@ export function EmberReachApp() {
       includeVision?: boolean;
       useLocalCache?: boolean;
       dataSource?: DataSourceMode;
+      plannerUsage?: UsageRecord | null;
     }) => {
       if (reachDebounceRef.current) clearTimeout(reachDebounceRef.current);
       reachAbortRef.current?.abort();
       searchAbortRef.current?.abort();
       const controller = new AbortController();
       searchAbortRef.current = controller;
+
+      activePlannerUsageRef.current = overrides?.plannerUsage ?? null;
+
+      const mergeBudgetWithPlanner = (incoming: BudgetSummary): BudgetSummary => {
+        const pUsage = activePlannerUsageRef.current;
+        if (!pUsage) return incoming;
+        const dedup = new Map<string, UsageRecord>();
+        dedup.set(pUsage.callId, pUsage);
+        for (const c of incoming.calls) {
+          dedup.set(c.callId, c);
+        }
+        return buildBudgetSummary(
+          Array.from(dedup.values()),
+          incoming.cumulativeSpendUsd
+        );
+      };
 
       const rawOrigins = overrides?.origins ?? origins;
       const validOrigins = rawOrigins.filter((o) => o.label.trim().length > 0);
@@ -329,14 +466,14 @@ export function EmberReachApp() {
             } else if (payload.type === "batch") {
               sawBatch = true;
               if (payload.places) setAnalyzedPlaces(payload.places);
-              if (payload.budget) setBudget(payload.budget);
+              if (payload.budget) setBudget(mergeBudgetWithPlanner(payload.budget));
               setStatusMessage(
                 `Ranked ${payload.places?.length ?? 0} of ${placesData.places.length} places…`
               );
             } else if (payload.type === "complete") {
               if (payload.places) setAnalyzedPlaces(payload.places);
               if (payload.synthesis) setSynthesis(payload.synthesis);
-              if (payload.budget) setBudget(payload.budget);
+              if (payload.budget) setBudget(mergeBudgetWithPlanner(payload.budget));
               if (payload.mode) setRunMode(payload.mode);
               setStatusMessage("");
               setPhase("idle");
@@ -448,13 +585,287 @@ export function EmberReachApp() {
     setCustomThemes(preset.customThemes);
     setIncludeVision(preset.includeVision);
     setSelectedPlaceId(null);
+    setPlanReceipt(null);
     setSidebarOpen(true);
+    pulseChips(preset.origins.map((o) => o.id));
     runSearch({
       origins: preset.origins,
       query: preset.query,
       customThemes: preset.customThemes,
       includeVision: preset.includeVision,
       dataSource: demoQueryFlag ? "sf-curated" : dataSource,
+    });
+  };
+
+  /**
+   * AI-first natural-language planner powered by Muse Ember (POST /api/plan).
+   */
+  const handleSubmitPrompt = async (
+    text: string
+  ): Promise<{ ok: boolean; openDrawer?: boolean }> => {
+    const trimmed = text.trim();
+    if (!trimmed) return { ok: false };
+
+    const snapshot: PlanSnapshot = {
+      origins: origins.map((o) => ({ ...o })),
+      query,
+      customThemes: [...customThemes],
+      activePresetId,
+    };
+
+    setIsPlanning(true);
+    setPhase("plan");
+    setStatusMessage("Reading your plan…");
+    setErrorMsg(null);
+    setSelectedPlaceId(null);
+
+    try {
+      const res = await fetch("/api/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intent: "search",
+          text: trimmed,
+          current: {
+            origins,
+            query,
+            customThemes,
+            includeVision,
+          },
+          useLocalCache,
+          apiKeyOverride: apiKeyInput.trim() || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error("Planner request failed");
+
+      const plan = (await res.json()) as {
+        status: "ready" | "needs_input";
+        originsAction: "keep" | "replace" | "patch";
+        origins: OriginPin[];
+        query: string;
+        customThemes: string[];
+        intentSummary: string;
+        issues?: Array<{ person: string; locationQuery?: string; reason: string }>;
+        source: "ember" | "heuristic";
+        usage: UsageRecord | null;
+        cumulativeSpendUsd: number;
+      };
+
+      if (plan.usage) {
+        setBudget(buildBudgetSummary([plan.usage], plan.cumulativeSpendUsd));
+      }
+
+      if (plan.status === "needs_input") {
+        setIsPlanning(false);
+        setPhase("idle");
+        setStatusMessage("");
+        setPlanReceipt({
+          id: Date.now(),
+          text:
+            plan.issues?.[0]?.reason ||
+            plan.intentSummary ||
+            `Didn't catch that. Try "Add Raul in Key Biscayne"`,
+          isError: true,
+          canUndo: false,
+        });
+        return { ok: false, openDrawer: Boolean(plan.issues?.length) };
+      }
+
+      setUndoSnapshot(snapshot);
+      setOrigins(plan.origins);
+      setQuery(plan.query);
+      setCustomThemes(plan.customThemes);
+      setActivePresetId("custom");
+
+      const diff = summarizePlanDiff(
+        snapshot,
+        {
+          origins: plan.origins,
+          query: plan.query,
+          customThemes: plan.customThemes,
+        },
+        plan.intentSummary
+      );
+      setPlanReceipt({
+        id: Date.now(),
+        text: diff.text,
+        canUndo: true,
+      });
+      pulseChips(diff.changedOriginIds);
+      setIsPlanning(false);
+
+      runSearch({
+        origins: plan.origins,
+        query: plan.query,
+        customThemes: plan.customThemes,
+        plannerUsage: plan.usage,
+      });
+      return { ok: true };
+    } catch {
+      // Clean fallback: treat the prompt as the vibe query and run search
+      setIsPlanning(false);
+      setUndoSnapshot(snapshot);
+      setQuery(trimmed);
+      setActivePresetId("custom");
+      setPlanReceipt({
+        id: Date.now(),
+        text: `Searching "${trimmed.slice(0, 48)}"`,
+        canUndo: true,
+      });
+      runSearch({ query: trimmed });
+      return { ok: true };
+    }
+  };
+
+  const handleUndoPlan = () => {
+    if (!undoSnapshot) return;
+    const snap = undoSnapshot;
+    setUndoSnapshot(null);
+    setPlanReceipt(null);
+    setOrigins(snap.origins);
+    setQuery(snap.query);
+    setCustomThemes(snap.customThemes);
+    setActivePresetId(snap.activePresetId);
+    runSearch({
+      origins: snap.origins,
+      query: snap.query,
+      customThemes: snap.customThemes,
+    });
+  };
+
+  const uniquePresetLabel = (raw: string): string => {
+    const base = raw.trim().split(/\s+/).slice(0, 2).join(" ").slice(0, 14) || "Custom";
+    const existing = new Set(
+      [...DEMO_PRESETS, ...customPresets].map((p) =>
+        (p.chipLabel || p.title).toLowerCase()
+      )
+    );
+    if (!existing.has(base.toLowerCase())) return base;
+    for (let n = 2; n < 20; n++) {
+      const candidate = `${base.slice(0, 11)} ${n}`;
+      if (!existing.has(candidate.toLowerCase())) return candidate;
+    }
+    return base;
+  };
+
+  const handleCreatePresetFromAI = async (
+    description: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch("/api/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intent: "preset",
+          text: description,
+          current: {
+            origins,
+            query,
+            customThemes,
+            includeVision,
+          },
+          useLocalCache,
+          apiKeyOverride: apiKeyInput.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        return { ok: false, error: "Couldn't build that. Say who and where." };
+      }
+      const plan = (await res.json()) as {
+        status: "ready" | "needs_input";
+        preset: PresetScenario | null;
+        origins: OriginPin[];
+        query: string;
+        customThemes: string[];
+        intentSummary: string;
+        issues?: Array<{ reason: string }>;
+        usage: UsageRecord | null;
+        cumulativeSpendUsd: number;
+      };
+      if (plan.usage) {
+        setBudget(buildBudgetSummary([plan.usage], plan.cumulativeSpendUsd));
+      }
+      if (plan.status !== "ready" || !plan.preset) {
+        return {
+          ok: false,
+          error:
+            plan.issues?.[0]?.reason ||
+            "Couldn't build that. Say who and where.",
+        };
+      }
+      const label = uniquePresetLabel(
+        plan.preset.chipLabel || plan.preset.title
+      );
+      const saved: PresetScenario = {
+        ...plan.preset,
+        chipLabel: label,
+        title: label,
+        vibeLabel: plan.query.slice(0, 32),
+        isCustom: true,
+      };
+      persistCustomPresets([...customPresets, saved].slice(0, 8));
+      setActivePresetId(saved.id);
+      setOrigins(saved.origins);
+      setQuery(saved.query);
+      setCustomThemes(saved.customThemes);
+      setSelectedPlaceId(null);
+      setPlanReceipt({
+        id: Date.now(),
+        text: plan.intentSummary || `Created "${label}"`,
+        canUndo: false,
+      });
+      pulseChips(saved.origins.map((o) => o.id));
+      runSearch({
+        origins: saved.origins,
+        query: saved.query,
+        customThemes: saved.customThemes,
+        plannerUsage: plan.usage,
+      });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Couldn't build that right now." };
+    }
+  };
+
+  const handleSaveCurrentPreset = (rawName: string) => {
+    const label = uniquePresetLabel(rawName);
+    const saved: PresetScenario = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: label,
+      chipLabel: label,
+      vibeLabel: query.slice(0, 32),
+      subtitle: origins
+        .map((o) => o.label.replace(/\s*\([^)]*\)/g, "").trim())
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(" × "),
+      query,
+      customThemes: [...customThemes],
+      origins: origins.map((o) => ({ ...o })),
+      includeVision,
+      isCustom: true,
+    };
+    persistCustomPresets([...customPresets, saved].slice(0, 8));
+    setActivePresetId(saved.id);
+    setPlanReceipt({
+      id: Date.now(),
+      text: `Saved "${label}"`,
+      canUndo: false,
+    });
+  };
+
+  const handleDeleteCustomPreset = (preset: PresetScenario) => {
+    const prev = [...customPresets];
+    const next = prev.filter((p) => p.id !== preset.id);
+    persistCustomPresets(next);
+    if (activePresetId === preset.id) {
+      setActivePresetId("custom");
+    }
+    showToast(`Removed "${preset.chipLabel || preset.title}"`, {
+      durationMs: 5000,
+      undo: () => {
+        persistCustomPresets(prev);
+      },
     });
   };
 
@@ -595,6 +1006,13 @@ export function EmberReachApp() {
     [budget]
   );
 
+  const activePresetObj = useMemo(
+    () =>
+      [...DEMO_PRESETS, ...customPresets].find((p) => p.id === activePresetId) ??
+      null,
+    [customPresets, activePresetId]
+  );
+
   return (
     <div className="relative h-dvh w-screen overflow-hidden bg-canvas text-fg-1">
       {/* Left Sheet (408px, z-20) */}
@@ -632,35 +1050,51 @@ export function EmberReachApp() {
           <>
             <ReachBar
               query={query}
-              onQueryChange={setQuery}
+              vibeLabel={activePresetObj?.vibeLabel}
+              onQueryChange={(q) => {
+                setQuery(q);
+                setActivePresetId("custom");
+                setStale(true);
+              }}
               customThemes={customThemes}
-              onCustomThemesChange={setCustomThemes}
-              presets={DEMO_PRESETS}
-              onApplyPreset={applyPreset}
+              onCustomThemesChange={(themes) => {
+                setCustomThemes(themes);
+                setActivePresetId("custom");
+                setStale(true);
+              }}
               origins={origins}
               missingOriginIds={missingIds}
+              pulsedOriginIds={pulsedOriginIds}
               onChangeOrigins={handleOriginsChange}
               placing={placing}
               onArmPlacing={setPlacing}
+              onSubmitPrompt={handleSubmitPrompt}
               onSubmitSearch={() => runSearch()}
+              stale={stale}
+              isPlanning={isPlanning}
               isRunning={isRunning}
               theme={theme}
               currentPlaces={analyzedPlaces}
               onSelectVenueDirect={handleSelectPlace}
+              planReceipt={planReceipt}
+              onUndoPlan={handleUndoPlan}
+              onDismissReceipt={() => setPlanReceipt(null)}
             />
 
             {/* 2px Non-Shifting Progress Bar */}
             <div className="h-[2px] w-full shrink-0 overflow-hidden bg-transparent">
-              {isRunning && (
+              {(isPlanning || isRunning) && (
                 <div
                   className="h-full bg-primary transition-all duration-300"
                   style={{
                     width:
-                      phase === "reach"
-                        ? "25%"
-                        : phase === "triage"
-                          ? "65%"
-                          : "92%",
+                      phase === "plan"
+                        ? "12%"
+                        : phase === "reach"
+                          ? "30%"
+                          : phase === "triage"
+                            ? "65%"
+                            : "92%",
                   }}
                 />
               )}
@@ -965,37 +1399,16 @@ export function EmberReachApp() {
           onCancelPlacing={() => setPlacing(null)}
         />
 
-        {/* Top Scenario Rail */}
-        <div
-          className="pointer-events-none absolute left-4 right-[124px] top-2 z-10 overflow-hidden py-1.5"
-          style={{
-            maskImage:
-              "linear-gradient(to right, black calc(100% - 24px), transparent 100%)",
-            WebkitMaskImage:
-              "linear-gradient(to right, black calc(100% - 24px), transparent 100%)",
-          }}
-        >
-          <div className="no-scrollbar pointer-events-auto flex items-center gap-2 overflow-x-auto pr-6">
-            {DEMO_PRESETS.map((preset) => {
-              const active = activePresetId === preset.id;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => applyPreset(preset)}
-                  title={preset.subtitle}
-                  className={`flex h-9 shrink-0 items-center rounded-full px-3.5 text-[13px] font-medium transition ${
-                    active
-                      ? "bg-primary text-on-primary shadow-e2"
-                      : "er-float text-fg-1 hover:bg-surface-1"
-                  }`}
-                >
-                  {preset.chipLabel || preset.title}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {/* Top Scenario Rail + Pinned + New AI Preset Creator */}
+        <PresetRail
+          builtInPresets={DEMO_PRESETS}
+          customPresets={customPresets}
+          activePresetId={activePresetId}
+          onApplyPreset={applyPreset}
+          onCreatePresetFromAI={handleCreatePresetFromAI}
+          onSaveCurrentPreset={handleSaveCurrentPreset}
+          onDeleteCustomPreset={handleDeleteCustomPreset}
+        />
 
         {/* Top-Right Controls: Theme Toggle Only (Settings only when ?dev=1) */}
         <div className="pointer-events-none absolute right-4 top-3 z-20 flex items-center gap-2">
@@ -1068,11 +1481,23 @@ export function EmberReachApp() {
         )}
       </main>
 
-      {/* Toast Notification */}
-      {toastMsg && (
+      {/* Toast Notification (clickable when Undo is offered) */}
+      {toast && (
         <div className="pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2">
-          <div className="rounded-full bg-fg-1 px-4 py-2 text-[13px] font-medium text-surface shadow-e3">
-            {toastMsg}
+          <div className="pointer-events-auto flex items-center gap-3 rounded-full bg-fg-1 px-4 py-2 text-[13px] font-medium text-surface shadow-e3">
+            <span>{toast.msg}</span>
+            {toast.undo && (
+              <button
+                type="button"
+                onClick={() => {
+                  toast.undo?.();
+                  setToast(null);
+                }}
+                className="font-semibold text-primary-tint underline-offset-2 hover:underline"
+              >
+                Undo
+              </button>
+            )}
           </div>
         </div>
       )}

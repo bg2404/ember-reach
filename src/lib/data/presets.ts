@@ -2,12 +2,13 @@ import type { PresetScenario } from "@/lib/types";
 
 export const DEMO_PRESETS: PresetScenario[] = [
   {
-    id: "jason-lucia-date",
-    title: "Jason & Lucia Date Night",
-    chipLabel: "Jason & Lucia date",
-    subtitle: "15-min drive overlap · Brickell × Wynwood",
+    id: "date-night",
+    title: "Date Night",
+    chipLabel: "Date night",
+    vibeLabel: "Candlelit cocktails",
+    subtitle: "18-min drive · South Beach × Little Havana",
     query:
-      "Intimate, atmospheric cocktail bar or candlelit dinner spot with warm lighting, easy conversation, great drinks, and memorable Vice City vibes.",
+      "Intimate cocktail bar or candlelit dinner spot with warm lighting, easy conversation, and great drinks.",
     customThemes: ["Date Night", "Great Cocktails", "Easy Conversation"],
     origins: [
       {
@@ -34,12 +35,13 @@ export const DEMO_PRESETS: PresetScenario[] = [
     includeVision: true,
   },
   {
-    id: "vice-crew-meetup",
-    title: "Crew Catch-Up",
-    chipLabel: "Crew meetup",
-    subtitle: "18-min drive overlap · Jason, Lucia, Dre & Boobie",
+    id: "friends-meetup",
+    title: "Night Out",
+    chipLabel: "Night out",
+    vibeLabel: "Lively patio dinner",
+    subtitle: "18-min drive · 4 people across Miami",
     query:
-      "Lively dinner, patio bar, or cocktail lounge with shareable plates, outdoor courtyard or rooftop energy, and space for a crew of four.",
+      "Lively dinner, patio bar, or cocktail lounge with shareable plates, outdoor seating, and room for four friends catching up.",
     customThemes: ["Group Friendly", "Outdoor Patio", "Late Night"],
     origins: [
       {
@@ -86,12 +88,13 @@ export const DEMO_PRESETS: PresetScenario[] = [
     includeVision: true,
   },
   {
-    id: "wynwood-deep-work",
-    title: "Cafecito & Deep Work",
+    id: "deep-work",
+    title: "Deep Work",
     chipLabel: "Deep work",
-    subtitle: "15-min walk · Wynwood & Midtown",
+    vibeLabel: "Quiet café, Wi-Fi",
+    subtitle: "15-min walk · Wynwood",
     query:
-      "Calm coffee shop or workspace with strong espresso or cafecito, reliable Wi-Fi, power outlets, AC, and comfortable seating for 3 hours of laptop work.",
+      "Calm coffee shop or workspace with strong espresso or cafecito, reliable Wi-Fi, power outlets, and comfortable seating for 3 hours of laptop work.",
     customThemes: ["Outlets & Wi-Fi", "Good Coffee", "Laptop Friendly"],
     origins: [
       {
@@ -108,12 +111,13 @@ export const DEMO_PRESETS: PresetScenario[] = [
     includeVision: true,
   },
   {
-    id: "beach-brunch",
-    title: "Sunday Beach Brunch",
-    chipLabel: "Beach brunch",
-    subtitle: "15-min bike overlap · Jason & Lucia",
+    id: "weekend-brunch",
+    title: "Patio Brunch",
+    chipLabel: "Patio brunch",
+    vibeLabel: "Sunny patio brunch",
+    subtitle: "15-min bike · Sunset Harbour × South Pointe",
     query:
-      "Sunny Miami brunch cafe or bakery with standout pastries, shaded garden or breeze-filled patio seating, and a relaxed weekend vibe.",
+      "Sunny weekend brunch cafe or bakery with standout pastries, shaded patio seating, and a relaxed breeze-filled vibe.",
     customThemes: ["Sunny Patio", "Standout Pastries", "Dog Friendly"],
     origins: [
       {
@@ -140,12 +144,13 @@ export const DEMO_PRESETS: PresetScenario[] = [
     includeVision: true,
   },
   {
-    id: "brickell-team-lunch",
-    title: "Brickell Team Lunch",
+    id: "team-lunch",
+    title: "Team Lunch",
     chipLabel: "Team lunch",
-    subtitle: "15-min walk overlap · Downtown × Brickell",
+    vibeLabel: "Fast team lunch",
+    subtitle: "15-min walk · Brickell × Downtown",
     query:
-      "Great lunch spot with large tables for a team, fast service, fresh food, and shaded outdoor or airy indoor seating.",
+      "Great lunch spot with large tables for a group, fast service, fresh food, and shaded outdoor or airy indoor seating.",
     customThemes: ["Large Tables", "Fast Service", "Outdoor Seating"],
     origins: [
       {
@@ -182,10 +187,11 @@ export const DEMO_PRESETS: PresetScenario[] = [
     includeVision: true,
   },
   {
-    id: "sunset-waterfront",
-    title: "Sunset Waterfront Dinner",
-    chipLabel: "Waterfront dinner",
-    subtitle: "20-min drive overlap · Coral Gables × Grove × Key Biscayne",
+    id: "waterfront-dinner",
+    title: "Sunset Dinner",
+    chipLabel: "Sunset dinner",
+    vibeLabel: "Sunset waterfront",
+    subtitle: "20-min drive · Coral Gables × Key Biscayne × Brickell Key",
     query:
       "Scenic waterfront or garden restaurant with sunset views, great cocktails, seafood or Mediterranean plates, and warm evening atmosphere.",
     customThemes: ["Waterfront Views", "Great Cocktails", "Vibrant Vibe"],

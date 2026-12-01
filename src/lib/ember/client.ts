@@ -22,7 +22,7 @@ export function getMetaApiConfig(overrideKey?: string) {
 }
 
 export interface EmberJsonCallOptions {
-  stage: "triage" | "synthesis";
+  stage: "plan" | "triage" | "synthesis";
   developerPrompt: string;
   userContent:
     | string
