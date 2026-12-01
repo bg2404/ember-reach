@@ -19,7 +19,12 @@ import {
   Star,
 } from "lucide-react";
 import type { AnalyzedPlace, OriginPin, TravelMode } from "@/lib/types";
-import { originChipCss, originHex } from "@/lib/origins";
+import {
+  originChipCss,
+  originDisplayName,
+  originFullLabel,
+  originHex,
+} from "@/lib/origins";
 
 function FractionalStars({
   rating,
@@ -168,12 +173,18 @@ export function PlaceCard({
                     byOrigin[o.id] != null ? (
                       <span
                         key={o.id}
+                        title={`${originFullLabel(o)}: ~${byOrigin[o.id]} min`}
                         className="inline-flex items-center gap-1"
                       >
                         <span
                           className="h-2 w-2 rounded-full"
                           style={{ backgroundColor: originHex(idx, isDark) }}
                         />
+                        {o.name?.trim() && (
+                          <span className="max-w-[54px] truncate text-fg-3">
+                            {o.name.trim()}
+                          </span>
+                        )}
                         {byOrigin[o.id]}m
                       </span>
                     ) : null
@@ -310,7 +321,7 @@ export function PlaceDetailView({
   const handleShare = async () => {
     const travelLines = origins.map((o) => {
       const m = byOrigin[o.id];
-      return `${o.id}: ~${m ?? "?"} min ${modeNoun(o.mode)} from ${o.label}`;
+      return `${originDisplayName(o)}: ~${m ?? "?"} min ${modeNoun(o.mode)} from ${o.label}`;
     });
     const text = [
       `Meet at ${place.name} (${place.neighborhood})`,
@@ -329,7 +340,7 @@ export function PlaceDetailView({
 
   const handleCopyAllDirections = async () => {
     const lines = origins.map(
-      (o) => `${o.id} (${o.label}): ${buildDirectionsUrl(o)}`
+      (o) => `${originFullLabel(o)}: ${buildDirectionsUrl(o)}`
     );
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
@@ -479,7 +490,12 @@ export function PlaceDetailView({
                   className="h-2.5 w-2.5 rounded-full"
                   style={{ backgroundColor: originHex(idx, isDark) }}
                 />
-                {byOrigin[o.id] ?? "?"} min {modeNoun(o.mode)}
+                {o.name?.trim() && (
+                  <span className="font-medium text-fg-1">{o.name.trim()}</span>
+                )}
+                <span>
+                  {byOrigin[o.id] ?? "?"} min {modeNoun(o.mode)}
+                </span>
               </span>
             ))}
             {place.travelSpreadMinutes != null && (
@@ -498,7 +514,9 @@ export function PlaceDetailView({
             <div className="text-[13px] font-medium text-fg-1 tabular-nums">
               {place.minTravelMinutes}–{place.maxTravelMinutes} min ·{" "}
               {place.travelSpreadMinutes ?? 0} min spread
-              {longestOrigin ? ` · longest: ${longestOrigin.id}` : ""}
+              {longestOrigin
+                ? ` · longest: ${originDisplayName(longestOrigin)}`
+                : ""}
             </div>
             <div className="mt-2 space-y-1.5">
               {origins.map((o, idx) => {
@@ -528,7 +546,16 @@ export function PlaceDetailView({
                       {o.id}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-fg-2">
-                      {o.label}
+                      {o.name?.trim() ? (
+                        <>
+                          <span className="font-medium text-fg-1">
+                            {o.name.trim()}
+                          </span>
+                          <span className="text-fg-3"> · {o.label}</span>
+                        </>
+                      ) : (
+                        o.label
+                      )}
                     </span>
                     <div className="h-1 w-14 shrink-0 overflow-hidden rounded-full bg-surface-3">
                       <div
@@ -629,7 +656,7 @@ export function PlaceDetailView({
                         style={{ backgroundColor: originHex(idx, isDark) }}
                       />
                       <span className="min-w-0 flex-1 truncate">
-                        {o.id} · {o.label}
+                        {originFullLabel(o)}
                       </span>
                       <span className="shrink-0 text-xs text-fg-3 tabular-nums">
                         {byOrigin[o.id] ?? "?"}m

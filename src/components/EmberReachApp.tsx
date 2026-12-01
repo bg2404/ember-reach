@@ -23,6 +23,7 @@ import type {
   SynthesisSummary,
 } from "@/lib/types";
 import { DEMO_PRESETS } from "@/lib/data/presets";
+import { originDisplayName } from "@/lib/origins";
 import { haversineKm } from "@/lib/geo/filter";
 import { formatUsd } from "@/lib/ember/pricing";
 import { MapView } from "@/components/MapView";
@@ -674,37 +675,47 @@ export function EmberReachApp() {
               )}
 
               {/* Partial-Overlap Recovery Callout */}
-              {isPartialOverlap && missingIds.length > 0 && (
-                <div className="mx-4 mt-3 rounded-xl border border-warn/40 bg-surface-1 p-3.5 text-[13px]">
-                  <div className="font-medium text-fg-1">
-                    {isochrone?.includedOriginIds.join(", ")} overlap ·{" "}
-                    {missingIds.join(", ")} can&apos;t reach it yet
+              {isPartialOverlap && missingIds.length > 0 && (() => {
+                const nameOf = (id: string) => {
+                  const found = origins.find((o) => o.id === id);
+                  return found ? originDisplayName(found) : id;
+                };
+                const includedNames = (isochrone?.includedOriginIds ?? [])
+                  .map(nameOf)
+                  .join(", ");
+                const missingNames = missingIds.map(nameOf).join(", ");
+                return (
+                  <div className="mx-4 mt-3 rounded-xl border border-warn/40 bg-surface-1 p-3.5 text-[13px]">
+                    <div className="font-medium text-fg-1">
+                      {includedNames} overlap · {missingNames} can&apos;t reach it
+                      yet
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => extendMissingOrigins(10)}
+                        className="h-8 rounded-full bg-primary-tint px-3 text-[13px] font-medium text-on-primary-tint"
+                      >
+                        Give {missingNames} +10 min
+                      </button>
+                      <button
+                        type="button"
+                        onClick={switchMissingToBike}
+                        className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
+                      >
+                        Faster mode for {missingNames}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={removeMissingOrigins}
+                        className="h-8 rounded-full px-2.5 text-[13px] font-medium text-fg-3 hover:bg-surface-2 hover:text-fg-1"
+                      >
+                        Search without {missingNames}
+                      </button>
+                    </div>
                   </div>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => extendMissingOrigins(10)}
-                      className="h-8 rounded-full bg-primary-tint px-3 text-[13px] font-medium text-on-primary-tint"
-                    >
-                      Give {missingIds.join(", ")} +10 min
-                    </button>
-                    <button
-                      type="button"
-                      onClick={switchMissingToBike}
-                      className="h-8 rounded-full border border-outline bg-surface px-3 text-[13px] font-medium text-fg-1 hover:bg-surface-2"
-                    >
-                      Faster mode for {missingIds.join(", ")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={removeMissingOrigins}
-                      className="h-8 rounded-full px-2.5 text-[13px] font-medium text-fg-3 hover:bg-surface-2 hover:text-fg-1"
-                    >
-                      Search without {missingIds.join(", ")}
-                    </button>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Decision Brief Card */}
               {synthesis && (

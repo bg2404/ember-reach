@@ -84,3 +84,17 @@ export function reletterOrigins<T extends { id: string }>(list: T[]): T[] {
     id: ORIGIN_LETTERS[idx] ?? `P${idx + 1}`,
   }));
 }
+
+export function originDisplayName(o: { id: string; name?: string }): string {
+  const n = o.name?.trim();
+  return n && n.length > 0 ? n : o.id;
+}
+
+export function originFullLabel(o: {
+  id: string;
+  name?: string;
+  label: string;
+}): string {
+  const n = o.name?.trim();
+  return n && n.length > 0 ? `${n} (${o.label})` : `${o.id} · ${o.label}`;
+}

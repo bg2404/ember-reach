@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { Crosshair, Layers, Minus, Plus, Search, X } from "lucide-react";
 import type { IsochroneResponse, OriginPin } from "@/lib/types";
-import { originHex } from "@/lib/origins";
+import { originDisplayName, originHex } from "@/lib/origins";
 
 export interface MapTypeOption {
   id: string;
@@ -59,6 +59,10 @@ export function MapChrome({
   const hasFull = isochrone?.hasFullOverlap ?? true;
   const hasPartial = Boolean(!hasFull && isochrone?.partialZone);
   const missing = isochrone?.missingOriginIds ?? [];
+  const nameById = (id: string) => {
+    const found = origins.find((o) => o.id === id);
+    return found ? originDisplayName(found) : id;
+  };
   const isFallback = devMode && isochrone?.provider === "fallback";
   const showLayers = mapTypes.length >= 2;
 
@@ -73,7 +77,7 @@ export function MapChrome({
                 className="h-2.5 w-2.5 rounded-full"
                 style={{ backgroundColor: originHex(placing, isDark) }}
               />
-              <span>Click the map to set {placing}</span>
+              <span>Click the map to set {nameById(placing)}</span>
               <span className="text-fg-3">· Esc</span>
               <button
                 type="button"
@@ -166,8 +170,8 @@ export function MapChrome({
                         className="h-2.5 w-2.5 rounded-full"
                         style={{ backgroundColor: originHex(idx, isDark) }}
                       />
-                      <span>
-                        {o.id} {o.minutes}m
+                      <span className="max-w-[78px] truncate">
+                        {originDisplayName(o)} {o.minutes}m
                       </span>
                     </span>
                   ))}
@@ -202,7 +206,7 @@ export function MapChrome({
                       <span className="h-2.5 w-2.5 rounded-[2px] bg-warn" />
                       <span>
                         {isochrone.overlapCount} of {count} ·{" "}
-                        {missing.join(", ")} out
+                        {missing.map(nameById).join(", ")} out
                       </span>
                     </span>
                   ) : (

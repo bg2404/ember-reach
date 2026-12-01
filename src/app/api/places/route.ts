@@ -10,6 +10,7 @@ import type { IsochronePolygon, OriginPin, Place } from "@/lib/types";
 
 const OriginSchema = z.object({
   id: z.string().min(1),
+  name: z.string().max(40).optional(),
   label: z.string(),
   lat: z.number(),
   lng: z.number(),

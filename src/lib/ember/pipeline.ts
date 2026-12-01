@@ -559,6 +559,7 @@ async function runTriageBatch(
       travelLegend: "travel=[min,max,avg,spread] estimated minutes across group",
       origins: opts.origins.map((o) => ({
         id: o.id,
+        ...(o.name?.trim() ? { name: o.name.trim() } : {}),
         label: o.label,
         mode: o.mode,
         maxMinutes: o.minutes,
@@ -779,6 +780,7 @@ export async function runEmberPlacePipeline(opts: RunPipelineOptions): Promise<{
     originIds,
     origins: opts.origins.map((o) => ({
       id: o.id,
+      ...(o.name?.trim() ? { name: o.name.trim() } : {}),
       label: o.label,
       mode: o.mode,
       maxMinutes: o.minutes,

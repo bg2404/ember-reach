@@ -6,6 +6,7 @@ export type DataSourceMode = "sf-curated" | "osm-live" | "google-live";
 
 export interface OriginPin {
   id: string; // "A", "B", "C", "D", ...
+  name?: string; // Optional user-chosen person name, e.g. "Maya", "Me"
   label: string;
   lat: number;
   lng: number;

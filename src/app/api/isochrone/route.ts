@@ -6,6 +6,7 @@ import type { ContourItem, IsochroneResponse, OriginPin } from "@/lib/types";
 
 const OriginSchema = z.object({
   id: z.string().min(1).max(12),
+  name: z.string().max(40).optional(),
   label: z.string().min(1).max(120),
   lat: z.number().min(-85).max(85),
   lng: z.number().min(-180).max(180),

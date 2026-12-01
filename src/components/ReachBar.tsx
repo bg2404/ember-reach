@@ -23,7 +23,12 @@ import type {
   PresetScenario,
   TravelMode,
 } from "@/lib/types";
-import { MAX_ORIGINS, originChipCss, originHex } from "@/lib/origins";
+import {
+  MAX_ORIGINS,
+  originChipCss,
+  originDisplayName,
+  originHex,
+} from "@/lib/origins";
 import { searchLocalBayAreaIndex } from "@/lib/data/local-places-index";
 
 interface ReachBarProps {
@@ -208,6 +213,7 @@ interface OriginComboboxRowProps {
   biasLat: number;
   biasLng: number;
   onCommitOrigin: (next: OriginPin) => void;
+  onRenameOrigin: (name: string) => void;
   onRemove?: () => void;
   onArmPlacing: () => void;
   onCancelEmpty?: () => void;
@@ -224,6 +230,7 @@ function OriginComboboxRow({
   biasLat,
   biasLng,
   onCommitOrigin,
+  onRenameOrigin,
   onRemove,
   onArmPlacing,
   onCancelEmpty,
@@ -464,6 +471,22 @@ function OriginComboboxRow({
         </span>
       )}
 
+      {/* Inline Person Name Input */}
+      <input
+        type="text"
+        value={pin.name ?? ""}
+        maxLength={24}
+        aria-label={`Name for person ${pin.id}`}
+        placeholder="Name"
+        onChange={(e) => onRenameOrigin(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "Escape") {
+            e.currentTarget.blur();
+          }
+        }}
+        className="h-8 w-[64px] shrink-0 rounded-md bg-transparent px-1.5 text-[13px] font-medium text-fg-1 placeholder:font-normal placeholder:text-fg-off transition-[width,background-color] hover:bg-surface-1 focus:w-[86px] focus:bg-surface-1 focus:outline-none focus:ring-1 focus:ring-primary/50"
+      />
+
       {/* Inline Typeahead Combobox Input */}
       <div className="relative min-w-0 flex-1">
         <input
@@ -472,7 +495,7 @@ function OriginComboboxRow({
           role="combobox"
           aria-expanded={showDropdown}
           aria-autocomplete="list"
-          aria-label={`Location for person ${pin.id}`}
+          aria-label={`Location for ${originDisplayName(pin)}`}
           value={isPlacing ? "Click the map…" : text}
           onFocus={(e) => {
             setFocused(true);
@@ -763,6 +786,14 @@ export function ReachBar({
     onChangeOrigins(copy, allHaveLabels);
   };
 
+  const renameOriginAt = (idx: number, rawName: string) => {
+    const copy = origins.map((o, i) =>
+      i === idx ? { ...o, name: rawName } : o
+    );
+    // Instant local rename — does not re-fetch isochrone or mark results stale
+    onChangeOrigins(copy, false);
+  };
+
   const removeOriginAt = (idx: number) => {
     if (origins.length <= 1) return;
     const removed = origins[idx];
@@ -1024,9 +1055,26 @@ export function ReachBar({
                   </span>
                 )}
               </div>
-              <span className="text-sm font-medium text-fg-1 tabular-nums">
-                {origins.length} people ·{" "}
-                {minMin === maxMin ? `${minMin} min` : `${minMin}–${maxMin} min`}
+              <span className="truncate text-sm font-medium text-fg-1 tabular-nums">
+                {(() => {
+                  const named = origins
+                    .map((o) => o.name?.trim())
+                    .filter((n): n is string => Boolean(n));
+                  const who =
+                    named.length > 0
+                      ? named.length <= 2
+                        ? named.join(", ") +
+                          (origins.length > named.length
+                            ? ` +${origins.length - named.length}`
+                            : "")
+                        : `${named.slice(0, 2).join(", ")} +${origins.length - 2}`
+                      : `${origins.length} people`;
+                  const span =
+                    minMin === maxMin
+                      ? `${minMin} min`
+                      : `${minMin}–${maxMin} min`;
+                  return `${who} · ${span}`;
+                })()}
               </span>
             </div>
             <ChevronDown className="h-4 w-4 text-fg-3" />
@@ -1084,6 +1132,7 @@ export function ReachBar({
                   biasLat={biasPin.lat}
                   biasLng={biasPin.lng}
                   onCommitOrigin={(next) => updateOriginAt(idx, next)}
+                  onRenameOrigin={(name) => renameOriginAt(idx, name)}
                   onRemove={
                     origins.length > 1 ? () => removeOriginAt(idx) : undefined
                   }

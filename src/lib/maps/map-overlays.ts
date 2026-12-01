@@ -218,11 +218,16 @@ export function createOriginEl(
   const ringStyle = excluded
     ? `0 0 0 3px ${isDark ? "#fdd663" : "#f29900"}, 0 2px 6px rgba(0,0,0,0.38)`
     : "0 2px 6px rgba(0,0,0,0.38)";
+  const trimmedName = pin.name?.trim() ?? "";
+  const nameTag = trimmedName
+    ? `<span style="position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:4px;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis;padding:1px 7px;border-radius:9999px;font-size:11px;font-weight:600;line-height:16px;background:${isDark ? "rgba(32,33,36,0.92)" : "rgba(255,255,255,0.94)"};color:${isDark ? "#e8eaed" : "#202124"};border:1px solid ${hex};box-shadow:0 1px 4px rgba(0,0,0,0.28);pointer-events:none;">${escapeHtml(trimmedName)}</span>`
+    : "";
 
   if (total === 1) {
     el.innerHTML = `
       <span class="er-origin-halo" style="background:${hex};"></span>
       <span style="width:18px;height:18px;border-radius:9999px;background:${hex};border:3px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.35);"></span>
+      ${nameTag}
     `;
   } else {
     el.innerHTML = `
@@ -230,6 +235,7 @@ export function createOriginEl(
       <span style="width:24px;height:24px;border-radius:9999px;background:${chip.backgroundColor};color:${chip.color};border:${chip.borderWidth === "0px" ? "2px solid #ffffff" : `2px solid ${chip.borderColor}`};box-shadow:${ringStyle};display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;">
         ${escapeHtml(pin.id)}
       </span>
+      ${nameTag}
     `;
   }
   return el;
