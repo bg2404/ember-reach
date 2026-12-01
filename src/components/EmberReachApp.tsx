@@ -929,7 +929,7 @@ export function EmberReachApp() {
                         onClick={() => applyPreset(DEMO_PRESETS[0])}
                         className="h-8 rounded-full border border-outline px-3 text-[13px] font-medium text-fg-2 hover:bg-surface-1"
                       >
-                        Back to San Francisco
+                        Back to Miami
                       </button>
                     )}
                   </div>

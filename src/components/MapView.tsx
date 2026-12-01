@@ -310,7 +310,7 @@ function MapLibreFallbackView({
   // Init MapLibre once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    const first = origins[0] ?? { lat: 37.7596, lng: -122.4269 };
+    const first = origins[0] ?? { lat: 25.7743, lng: -80.1937 };
 
     const map = new maplibregl.Map({
       container: containerRef.current,

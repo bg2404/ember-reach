@@ -81,20 +81,24 @@ describe("Muse Ember pricing calculator", () => {
   });
 });
 
-describe("Expanded Bay Area showcase & instant local autocomplete", () => {
-  it("contains 70+ venues spanning SF, East Bay, Marin, and Peninsula", () => {
-    expect(SF_CURATED_PLACES.length).toBeGreaterThanOrEqual(70);
+describe("Expanded Miami & Bay Area showcase + instant local autocomplete", () => {
+  it("contains 140+ unique venues spanning Greater Miami and the Bay Area", () => {
+    expect(SF_CURATED_PLACES.length).toBeGreaterThanOrEqual(140);
     const ids = new Set(SF_CURATED_PLACES.map((p) => p.id));
     expect(ids.size).toBe(SF_CURATED_PLACES.length);
   });
 
-  it("returns instant local matches on prefix keystrokes like Marina & Oakland", () => {
+  it("returns instant local matches on prefix keystrokes like Wynwood, South Beach & Marina", () => {
+    const wyn = searchLocalBayAreaIndex("Wynw", 5);
+    expect(wyn.length).toBeGreaterThan(0);
+    expect(wyn[0].label.toLowerCase()).toContain("wynwood");
+
+    const sobe = searchLocalBayAreaIndex("South Be", 5);
+    expect(sobe.length).toBeGreaterThan(0);
+
     const marina = searchLocalBayAreaIndex("Marina", 5);
     expect(marina.length).toBeGreaterThan(0);
     expect(marina[0].label.toLowerCase()).toContain("marina");
-
-    const oak = searchLocalBayAreaIndex("Oakland", 5);
-    expect(oak.length).toBeGreaterThan(0);
   });
 
   it("keeps cached rubric > 4,000 chars to trigger prompt caching", () => {
@@ -151,14 +155,20 @@ describe("N-way geospatial overlap & fairness metrics", () => {
     expect(res.includedOriginIds).toEqual(["A", "B", "C"]);
     expect(res.missingOriginIds).toEqual([]);
 
-    const preset = DEMO_PRESETS[1]; // 3-person meetup
+    const preset = DEMO_PRESETS.find((p) => p.origins.length >= 3)!;
     const inZone = filterPlacesInZone(
       SF_CURATED_PLACES,
       res.activeZone!,
       preset.origins
     );
     expect(inZone.length).toBeGreaterThan(5);
-    expect(inZone.every((p) => Object.keys(p.travelMinutesByOrigin ?? {}).length === 3)).toBe(true);
+    expect(
+      inZone.every(
+        (p) =>
+          Object.keys(p.travelMinutesByOrigin ?? {}).length ===
+          preset.origins.length
+      )
+    ).toBe(true);
     expect(inZone.every((p) => typeof p.travelSpreadMinutes === "number")).toBe(true);
   });
 

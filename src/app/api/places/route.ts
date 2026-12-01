@@ -68,7 +68,7 @@ export async function POST(req: Request) {
         const inBay = filterPlacesInZone(candidates, zone, origins);
         if (inBay.length === 0) {
           resolvedSource = "osm-live";
-          note = "Using live OpenStreetMap places outside the Bay Area demo zone.";
+          note = "Using live OpenStreetMap places outside the curated Miami & Bay Area showcase.";
           candidates = await fetchOsmPlacesInBbox(zone, 25);
         }
       } else {
@@ -89,7 +89,7 @@ export async function POST(req: Request) {
       if (inBay.length === 0) {
         if (googleKey) {
           resolvedSource = "google-live";
-          note = "Outside Bay Area showcase — using Live Google Places.";
+          note = "Outside curated showcase — using Live Google Places.";
           candidates = await fetchGooglePlacesInBbox(
             zone,
             parsed.query || "cafe restaurant bar",
@@ -97,7 +97,7 @@ export async function POST(req: Request) {
           );
         } else {
           resolvedSource = "osm-live";
-          note = "Outside Bay Area showcase — using Live OpenStreetMap.";
+          note = "Outside curated showcase — using Live OpenStreetMap.";
           candidates = await fetchOsmPlacesInBbox(zone, 25);
         }
       }

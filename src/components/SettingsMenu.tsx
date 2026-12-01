@@ -111,13 +111,8 @@ export function SettingsMenu({
               },
               {
                 id: "sf-curated" as const,
-                label: "SF Showcase",
-                sub: "33 curated San Francisco venues",
-              },
-              {
-                id: "osm-live" as const,
-                label: "Live OpenStreetMap",
-                sub: "Worldwide · free Overpass POIs",
+                label: "Miami & Bay Area Showcase",
+                sub: "151 curated Miami & SF venues (zero key)",
               },
             ]
           ).map((opt) => (

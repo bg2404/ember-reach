@@ -1,5 +1,6 @@
 import type { Place } from "@/lib/types";
 import { BAY_AREA_EXTRA_PLACES } from "@/lib/data/bay-area-extra";
+import { MIAMI_CURATED_PLACES } from "@/lib/data/miami-places";
 
 const U = (id: string) =>
   `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&w=512&q=75`;
@@ -995,6 +996,7 @@ const SF_CORE_PLACES: Place[] = [
 ];
 
 export const SF_CURATED_PLACES: Place[] = [
+  ...MIAMI_CURATED_PLACES,
   ...SF_CORE_PLACES,
   ...BAY_AREA_EXTRA_PLACES,
 ];

@@ -58,14 +58,14 @@ const MODES: Array<{ id: TravelMode; label: string; icon: React.ReactNode }> = [
 ];
 
 const VIBE_SUGGESTIONS = [
-  "Quiet coffee shop with outlets and fast Wi-Fi for laptop work",
-  "Cozy wine bar with heated patio and easy conversation",
-  "Sunny dog-friendly bakery with great pastries and outdoor seating",
-  "Lively group dinner with large tables and outdoor space",
-  "Intimate date-night restaurant with warm lighting and cocktails",
-  "Peaceful sunlit cafe open late with good seating",
-  "Casual lunch spot with fast service and patio tables",
-  "Craft cocktail bar with low noise for catching up",
+  "Intimate cocktail bar with warm lighting and easy conversation",
+  "Quiet coffee shop with cafecito, outlets, and fast Wi-Fi",
+  "Sunny beachfront brunch patio with standout pastries",
+  "Lively dinner spot for a crew of four with outdoor seating",
+  "Scenic waterfront restaurant with sunset views and cocktails",
+  "Late-night patio lounge with live music and craft drinks",
+  "Casual lunch spot with large tables and fast service",
+  "Cozy wine bar with low noise for catching up",
 ];
 
 function modeShortIcon(mode: TravelMode) {
@@ -765,8 +765,8 @@ export function ReachBar({
     const blank: OriginPin = {
       id: nextLetter,
       label: "",
-      lat: refPin?.lat ?? 37.7749,
-      lng: refPin?.lng ?? -122.4194,
+      lat: refPin?.lat ?? 25.7743,
+      lng: refPin?.lng ?? -80.1937,
       mode: refPin?.mode ?? "pedestrian",
       minutes: refPin?.minutes ?? 15,
       reverse: false,

@@ -193,7 +193,7 @@ export function GoogleMapCanvas({
   const placeRegistryRef = useRef<
     Map<string, { el: HTMLButtonElement; overlay: any }>
   >(new Map());
-  const firstOrigin = origins[0] ?? { lat: 37.7596, lng: -122.4269 };
+  const firstOrigin = origins[0] ?? { lat: 25.7743, lng: -80.1937 };
   const viewportRef = useRef<{ lat: number; lng: number; zoom: number }>({
     lat: firstOrigin.lat,
     lng: firstOrigin.lng,
