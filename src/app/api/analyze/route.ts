@@ -17,7 +17,7 @@ const OriginSchema = z.object({
 });
 
 const RequestSchema = z.object({
-  places: z.array(z.any()).max(40),
+  places: z.array(z.any()).max(200),
   query: z.string().min(1).max(400),
   customThemes: z.array(z.string().max(40)).max(8).default([]),
   origins: z.array(OriginSchema).min(1).max(12).optional(),

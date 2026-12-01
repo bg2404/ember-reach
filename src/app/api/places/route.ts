@@ -68,7 +68,7 @@ export async function POST(req: Request) {
         const inBay = filterPlacesInZone(candidates, zone, origins);
         if (inBay.length === 0) {
           resolvedSource = "osm-live";
-          note = "Using live OpenStreetMap places outside the curated Miami & Bay Area showcase.";
+          note = "Using live OpenStreetMap places outside the Miami showcase.";
           candidates = await fetchOsmPlacesInBbox(zone, 25);
         }
       } else {

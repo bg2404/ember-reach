@@ -406,7 +406,7 @@ export function EmberReachApp() {
             headline: "No places match here yet",
             topPickId: "",
             comparisonNote: !config?.hasGooglePlacesKey
-              ? "Our richest demo data is in the Bay Area right now."
+              ? "Our curated zero-key showcase covers Greater Miami."
               : "Try extending travel time or broadening your query.",
             finalists: [],
           });
@@ -417,8 +417,9 @@ export function EmberReachApp() {
         }
 
         setPhase("triage");
+        const analyzeCount = Math.min(placesData.places.length, 25);
         setStatusMessage(
-          `Ranking ${placesData.places.length} places with Muse Ember…`
+          `Ranking ${analyzeCount} places with Muse Ember…`
         );
 
         const analyzeRes = await fetch("/api/analyze", {
@@ -437,7 +438,14 @@ export function EmberReachApp() {
         });
 
         if (!analyzeRes.ok || !analyzeRes.body) {
-          throw new Error("Muse Ember analysis returned an error");
+          let detail = "Muse Ember analysis returned an error";
+          try {
+            const errJson = (await analyzeRes.json()) as { error?: string };
+            if (errJson?.error) detail = errJson.error;
+          } catch {
+            // ignore
+          }
+          throw new Error(detail);
         }
 
         const reader = analyzeRes.body.getReader();
@@ -468,7 +476,7 @@ export function EmberReachApp() {
               if (payload.places) setAnalyzedPlaces(payload.places);
               if (payload.budget) setBudget(mergeBudgetWithPlanner(payload.budget));
               setStatusMessage(
-                `Ranked ${payload.places?.length ?? 0} of ${placesData.places.length} places…`
+                `Ranked ${payload.places?.length ?? 0} of ${analyzeCount} places…`
               );
             } else if (payload.type === "complete") {
               if (payload.places) setAnalyzedPlaces(payload.places);

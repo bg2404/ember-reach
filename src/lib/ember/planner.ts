@@ -482,9 +482,7 @@ export async function runNaturalLanguagePlanner(
         regionHint:
           bias.lat > 24 && bias.lat < 27 && bias.lng > -81 && bias.lng < -79
             ? "Greater Miami, FL"
-            : bias.lat > 37 && bias.lat < 38.5 && bias.lng > -123 && bias.lng < -121.5
-              ? "San Francisco Bay Area, CA"
-              : "Worldwide",
+            : "Worldwide",
       });
 
       const res = await callMuseEmberJson<RawPlannerOutput>({

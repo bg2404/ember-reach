@@ -36,8 +36,8 @@ export const DEMO_PRESETS: PresetScenario[] = [
   },
   {
     id: "friends-meetup",
-    title: "Night Out",
-    chipLabel: "Night out",
+    title: "Friends Night Out",
+    chipLabel: "Friends night out",
     vibeLabel: "Lively patio dinner",
     subtitle: "18-min drive · 4 people across Miami",
     query:
@@ -89,8 +89,8 @@ export const DEMO_PRESETS: PresetScenario[] = [
   },
   {
     id: "deep-work",
-    title: "Deep Work",
-    chipLabel: "Deep work",
+    title: "Solo Work Café",
+    chipLabel: "Solo work café",
     vibeLabel: "Quiet café, Wi-Fi",
     subtitle: "15-min walk · Wynwood",
     query:
@@ -188,8 +188,8 @@ export const DEMO_PRESETS: PresetScenario[] = [
   },
   {
     id: "waterfront-dinner",
-    title: "Sunset Dinner",
-    chipLabel: "Sunset dinner",
+    title: "Waterfront Dinner",
+    chipLabel: "Waterfront dinner",
     vibeLabel: "Sunset waterfront",
     subtitle: "20-min drive · Coral Gables × Key Biscayne × Brickell Key",
     query:

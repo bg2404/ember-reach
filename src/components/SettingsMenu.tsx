@@ -111,8 +111,8 @@ export function SettingsMenu({
               },
               {
                 id: "sf-curated" as const,
-                label: "Miami & Bay Area Showcase",
-                sub: "151 curated Miami & SF venues (zero key)",
+                label: "Miami Showcase",
+                sub: "64 curated Greater Miami venues (zero key)",
               },
             ]
           ).map((opt) => (

@@ -172,11 +172,20 @@ export function PresetRail({
                     type="button"
                     onClick={() => onApplyPreset(preset)}
                     title={buildTooltip(preset)}
-                    className={`flex h-full items-center ${
+                    className={`flex h-full items-center gap-1.5 ${
                       isCustom ? "pl-3 pr-1.5" : "px-3"
                     }`}
                   >
                     <span>{preset.chipLabel || preset.title}</span>
+                    {preset.origins.length > 0 && (
+                      <span
+                        className={`text-xs tabular-nums ${
+                          active ? "opacity-80" : "text-fg-3"
+                        }`}
+                      >
+                        · {preset.origins.length}
+                      </span>
+                    )}
                   </button>
                   {isCustom && (
                     <button

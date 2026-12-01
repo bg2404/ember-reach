@@ -671,15 +671,33 @@ export async function runEmberPlacePipeline(opts: RunPipelineOptions): Promise<{
 }> {
   const { hasKey } = getMetaApiConfig(opts.apiKeyOverride);
 
-  // Cost guard: cap candidate list to highest-signal 25 places
+  // Cost guard: cap candidate list to highest-signal 25 places (query relevance + rating)
+  const qWords = opts.query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2);
+  const preScore = (p: Place) => {
+    const base = p.rating * Math.log10(p.reviewCount + 10);
+    if (qWords.length === 0) return base;
+    const text = [
+      p.name,
+      p.category,
+      p.neighborhood,
+      ...p.photos.map((ph) => ph.captionHint ?? ""),
+      ...p.reviews.map((r) => r.text),
+    ]
+      .join(" ")
+      .toLowerCase();
+    let hits = 0;
+    for (const w of qWords) {
+      if (text.includes(w)) hits += 1;
+    }
+    return base + hits * 1.4;
+  };
   const cappedPlaces =
     opts.places.length > MAX_PLACES_TO_ANALYZE
       ? [...opts.places]
-          .sort(
-            (a, b) =>
-              b.rating * Math.log10(b.reviewCount + 10) -
-              a.rating * Math.log10(a.reviewCount + 10)
-          )
+          .sort((a, b) => preScore(b) - preScore(a))
           .slice(0, MAX_PLACES_TO_ANALYZE)
       : opts.places;
 
