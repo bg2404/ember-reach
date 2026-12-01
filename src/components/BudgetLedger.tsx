@@ -21,6 +21,25 @@ export function BudgetLedger({
   const [open, setOpen] = useState(false);
   const [flashing, setFlashing] = useState(false);
   const prevCostRef = useRef<number>(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 
   const cumulative = budget?.cumulativeSpendUsd ?? cumulativeFallbackUsd;
   const cap = budget?.budgetCapUsd ?? 10.0;
@@ -60,10 +79,10 @@ export function BudgetLedger({
     Boolean(budget) && !isPreview && (budget?.runLiveCostUsd ?? 0) === 0 && runCost > 0;
 
   return (
-    <div className="pointer-events-auto relative">
+    <div ref={rootRef} className="pointer-events-auto relative">
       {/* Receipt Popover (anchored above the pill) */}
       {open && (
-        <div className="er-float absolute bottom-12 right-0 flex max-h-[calc(100dvh-200px)] w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl shadow-e3">
+        <div className="er-float absolute bottom-12 right-0 z-30 flex max-h-[calc(100dvh-168px)] w-[360px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl shadow-e3">
           {/* Header */}
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg-1">
@@ -162,17 +181,17 @@ export function BudgetLedger({
                           <div className="flex items-baseline justify-between gap-2">
                             <span className="truncate font-medium text-fg-1">
                               {label}
-                          {c.cachedTokens > 0 && (
-                            <span className="ml-1.5 font-normal text-fg-3">
-                              · cached prefix
+                              {c.cachedTokens > 0 && (
+                                <span className="ml-1.5 font-normal text-fg-3">
+                                  · cached
+                                </span>
+                              )}
+                              {c.fromLocalCache && (
+                                <span className="ml-1.5 font-normal text-fg-3">
+                                  · local
+                                </span>
+                              )}
                             </span>
-                          )}
-                          {c.fromLocalCache && (
-                            <span className="ml-1.5 font-normal text-fg-3">
-                              · local cache
-                            </span>
-                          )}
-                        </span>
                         <span className="shrink-0 font-mono text-xs font-medium text-fg-1 tabular-nums">
                           {prefix}
                           {formatUsd(c.costUsd)}

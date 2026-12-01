@@ -385,3 +385,27 @@ body {
     animation: none;
   }
 }
+
+/* Theme-aware MapLibre / OpenFreeMap attribution bar (dark & light) */
+.maplibregl-ctrl-attrib.maplibregl-compact,
+.maplibregl-ctrl-attrib {
+  background-color: color-mix(in srgb, var(--er-surface) 88%, transparent) !important;
+  color: var(--er-fg-3) !important;
+  border: 1px solid var(--er-float-border);
+  backdrop-filter: blur(6px);
+  font-size: 11px !important;
+  line-height: 16px !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: var(--er-fg-2) !important;
+}
+
+.maplibregl-ctrl-attrib a:hover {
+  color: var(--er-fg-1) !important;
+}
+
+[data-theme="dark"] .maplibregl-ctrl-attrib-button {
+  background-color: var(--er-surface-2) !important;
+  filter: invert(0.85) hue-rotate(180deg);
+}

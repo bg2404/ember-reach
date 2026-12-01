@@ -2,6 +2,8 @@
 
 **AI-First N-Person Reachability & Multimodal Place Discovery — powered by Meta `muse-ember-1.0` on a $10 budget.**
 
+**Live Demo:** [ember-reach-olive.vercel.app](https://ember-reach-olive.vercel.app) · [With live Muse Ember $10 cost receipt (`?dev=1`)](https://ember-reach-olive.vercel.app/?dev=1)
+
 Built for the [Muse Ember Hackathon](https://cerebralvalley.ai/e/muse-ember-hackathon) (Nov 23 – Dec 2, 2026).
 
 ![EmberReach — Fair Miami Date Night Overlap & Muse Ember Decision Brief](public/screenshots/light-overview.png)

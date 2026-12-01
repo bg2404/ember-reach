@@ -150,10 +150,10 @@ export function PlaceCard({
           </div>
 
           {/* Meta Row: Category · Neighborhood · N-person Travel */}
-          <div className="mt-0.5 flex items-center gap-1.5 text-[13px] leading-[18px] text-fg-3 tabular-nums">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[13px] leading-[18px] text-fg-3 tabular-nums">
             <span className="shrink-0 capitalize">{place.category}</span>
             <span className="shrink-0">·</span>
-            <span className="min-w-0 truncate">{place.neighborhood}</span>
+            <span className="max-w-[140px] truncate">{place.neighborhood}</span>
 
             {origins.length === 1 && byOrigin[origins[0].id] != null && (
               <>
@@ -169,31 +169,28 @@ export function PlaceCard({
             )}
 
             {origins.length === 2 && (
-              <>
-                <span className="shrink-0">·</span>
-                <span className="inline-flex shrink-0 items-center gap-2 text-fg-2">
-                  {origins.map((o, idx) =>
-                    byOrigin[o.id] != null ? (
+              <span className="inline-flex shrink-0 items-center gap-2 text-fg-2">
+                {origins.map((o, idx) =>
+                  byOrigin[o.id] != null ? (
+                    <span
+                      key={o.id}
+                      title={`${originFullLabel(o)}: ~${byOrigin[o.id]} min`}
+                      className="inline-flex items-center gap-1"
+                    >
                       <span
-                        key={o.id}
-                        title={`${originFullLabel(o)}: ~${byOrigin[o.id]} min`}
-                        className="inline-flex items-center gap-1"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: originHex(idx, isDark) }}
-                        />
-                        {o.name?.trim() && (
-                          <span className="max-w-[54px] truncate text-fg-3">
-                            {o.name.trim()}
-                          </span>
-                        )}
-                        {byOrigin[o.id]}m
-                      </span>
-                    ) : null
-                  )}
-                </span>
-              </>
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: originHex(idx, isDark) }}
+                      />
+                      {o.name?.trim() && (
+                        <span className="max-w-[54px] truncate text-fg-3">
+                          {o.name.trim()}
+                        </span>
+                      )}
+                      {byOrigin[o.id]}m
+                    </span>
+                  ) : null
+                )}
+              </span>
             )}
 
             {origins.length >= 3 && place.minTravelMinutes != null && (

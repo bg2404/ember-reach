@@ -115,21 +115,28 @@ export function SettingsMenu({
                 sub: "128 curated Greater Miami & South FL venues (zero key)",
               },
             ]
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => onDataSourceChange(opt.id)}
-              className={`flex w-full flex-col rounded-lg px-3 py-2 text-left transition ${
-                dataSource === opt.id
-                  ? "bg-primary-tint text-on-primary-tint"
-                  : "text-fg-1 hover:bg-surface-2"
-              }`}
-            >
-              <span className="text-[13px] font-medium">{opt.label}</span>
-              <span className="text-xs text-fg-3">{opt.sub}</span>
-            </button>
-          ))}
+          ).map((opt) => {
+            const unavailable =
+              opt.id === "google-live" && !hasGooglePlacesKey;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={unavailable}
+                onClick={() => onDataSourceChange(opt.id)}
+                className={`flex w-full flex-col rounded-lg px-3 py-2 text-left transition ${
+                  unavailable
+                    ? "cursor-not-allowed opacity-50"
+                    : dataSource === opt.id
+                      ? "bg-primary-tint text-on-primary-tint"
+                      : "text-fg-1 hover:bg-surface-2"
+                }`}
+              >
+                <span className="text-[13px] font-medium">{opt.label}</span>
+                <span className="text-xs text-fg-3">{opt.sub}</span>
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -6,7 +6,11 @@ import {
   EMBER_PRICING,
   estimateNaiveHighCostUsd,
 } from "@/lib/ember/pricing";
-import { computeNWayOverlap, filterPlacesInZone } from "@/lib/geo/filter";
+import {
+  applyRoutedTravelTimes,
+  computeNWayOverlap,
+  filterPlacesInZone,
+} from "@/lib/geo/filter";
 import { PLACE_TRIAGE_RUBRIC } from "@/lib/ember/rubric";
 import { SF_CURATED_PLACES } from "@/lib/data/sf-places";
 import { DEMO_PRESETS } from "@/lib/data/presets";
@@ -223,5 +227,21 @@ describe("N-way geospatial overlap & fairness metrics", () => {
     expect(res.includedOriginIds).toEqual(letters.slice(0, 11));
     expect(res.missingOriginIds).toEqual(["L"]);
     expect(res.partialZone).not.toBeNull();
+  });
+
+  it("applies Valhalla routed travel matrix and recomputes fairness spread", () => {
+    const preset = DEMO_PRESETS[0];
+    const sample = filterPlacesInZone(SF_CURATED_PLACES, polyA, preset.origins).slice(0, 1);
+    expect(sample.length).toBe(1);
+    const targetId = sample[0].id;
+    const matrix = new Map<string, Record<string, number>>([
+      [targetId, { [preset.origins[0].id]: 14, [preset.origins[1].id]: 10 }],
+    ]);
+    const updated = applyRoutedTravelTimes(sample, preset.origins, matrix);
+    expect(updated[0].travelTimeSource).toBe("routed");
+    expect(updated[0].minTravelMinutes).toBe(10);
+    expect(updated[0].maxTravelMinutes).toBe(14);
+    expect(updated[0].travelSpreadMinutes).toBe(4);
+    expect(updated[0].avgTravelMinutes).toBe(12);
   });
 });

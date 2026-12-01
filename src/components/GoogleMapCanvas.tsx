@@ -508,7 +508,7 @@ export function GoogleMapCanvas({
       className="relative h-full w-full"
       data-basemap={mapType === "hybrid" ? "imagery" : "map"}
     >
-      <div ref={containerRef} className="h-full w-full" />
+      <div ref={containerRef} className="relative z-0 isolate h-full w-full" />
 
       <MapChrome
         origins={origins}

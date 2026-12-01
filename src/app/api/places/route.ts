@@ -5,7 +5,8 @@ import {
   fetchGooglePlacesInBbox,
   fetchOsmPlacesInBbox,
 } from "@/lib/data/live-sources";
-import { filterPlacesInZone } from "@/lib/geo/filter";
+import { applyRoutedTravelTimes, filterPlacesInZone } from "@/lib/geo/filter";
+import { fetchValhallaTravelMatrix } from "@/lib/geo/valhalla";
 import type { IsochronePolygon, OriginPin, Place } from "@/lib/types";
 
 const OriginSchema = z.object({
@@ -103,7 +104,9 @@ export async function POST(req: Request) {
       }
     }
 
-    const inZone = filterPlacesInZone(candidates, zone, origins);
+    const filtered = filterPlacesInZone(candidates, zone, origins);
+    const routedMatrix = await fetchValhallaTravelMatrix(origins, filtered);
+    const inZone = applyRoutedTravelTimes(filtered, origins, routedMatrix);
 
     return NextResponse.json({
       places: inZone,

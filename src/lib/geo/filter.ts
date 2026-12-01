@@ -11,9 +11,9 @@ import type {
 } from "@/lib/types";
 
 const EFFECTIVE_KMH: Record<TravelMode, number> = {
-  pedestrian: 4.5,
-  bicycle: 14.0,
-  auto: 25.0,
+  pedestrian: 4.8,
+  bicycle: 15.5,
+  auto: 34.0,
 };
 
 export function haversineKm(
@@ -249,6 +249,52 @@ export function filterPlacesInZone(
     });
   }
   return matched;
+}
+
+export function applyRoutedTravelTimes(
+  places: Place[],
+  origins: OriginPin[],
+  matrix: Map<string, Record<string, number>> | null
+): Place[] {
+  if (!matrix || matrix.size === 0) return places;
+
+  return places.map((place) => {
+    const routed = matrix.get(place.id);
+    if (!routed) return place;
+
+    const merged: Record<string, number> = { ...(place.travelMinutesByOrigin ?? {}) };
+    let allRouted = true;
+    const times: number[] = [];
+
+    for (const origin of origins) {
+      const m = routed[origin.id];
+      if (typeof m === "number" && Number.isFinite(m)) {
+        merged[origin.id] = m;
+        times.push(m);
+      } else {
+        allRouted = false;
+        const est = merged[origin.id];
+        if (typeof est === "number") times.push(est);
+      }
+    }
+
+    if (times.length === 0) return place;
+
+    const minTravelMinutes = Math.min(...times);
+    const maxTravelMinutes = Math.max(...times);
+    const avgTravelMinutes =
+      Math.round((times.reduce((a, b) => a + b, 0) / times.length) * 10) / 10;
+
+    return {
+      ...place,
+      travelMinutesByOrigin: merged,
+      minTravelMinutes,
+      maxTravelMinutes,
+      avgTravelMinutes,
+      travelSpreadMinutes: maxTravelMinutes - minTravelMinutes,
+      travelTimeSource: allRouted ? "routed" : place.travelTimeSource,
+    };
+  });
 }
 
 export function computeContoursBbox(

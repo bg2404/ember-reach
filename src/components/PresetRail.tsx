@@ -51,6 +51,7 @@ export function PresetRail({
   const [saveName, setSaveName] = useState("");
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [canScrollRight, setCanScrollRight] = useState(false);
 
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +59,22 @@ export function PresetRail({
 
   const atCap = customPresets.length >= MAX_CUSTOM_PRESETS;
   const allPresets = [...builtInPresets, ...customPresets];
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const updateFade = () => {
+      setCanScrollRight(el.scrollWidth - el.scrollLeft - el.clientWidth > 4);
+    };
+    updateFade();
+    const ro = new ResizeObserver(updateFade);
+    ro.observe(el);
+    el.addEventListener("scroll", updateFade, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", updateFade);
+    };
+  }, [allPresets.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -141,20 +158,26 @@ export function PresetRail({
 
   return (
     <>
-      <div className="pointer-events-none absolute left-4 right-[124px] top-2.5 z-10 flex items-center gap-1.5 py-1">
-        {/* Scrollable preset chips with right-edge fade */}
+      <div className="pointer-events-none flex min-w-0 flex-1 items-center gap-1.5 py-0.5">
+        {/* Scrollable preset chips — shrink-wraps when all fit so + New sits directly beside them */}
         <div
-          className="min-w-0 flex-1 overflow-hidden"
-          style={{
-            maskImage:
-              "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
-            WebkitMaskImage:
-              "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
-          }}
+          className="min-w-0 overflow-hidden"
+          style={
+            canScrollRight
+              ? {
+                  maskImage:
+                    "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
+                  WebkitMaskImage:
+                    "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
+                }
+              : undefined
+          }
         >
           <div
             ref={scrollRef}
-            className="no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto pr-5"
+            className={`no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto ${
+              canScrollRight ? "pr-5" : ""
+            }`}
           >
             {allPresets.map((preset) => {
               const active = activePresetId === preset.id;
@@ -231,7 +254,7 @@ export function PresetRail({
         <div
           ref={popRef}
           style={{ left: popLeft, top: popTop }}
-          className="er-float fixed z-30 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl p-3.5 shadow-e3"
+          className="er-float pointer-events-auto fixed z-30 w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl p-3.5 shadow-e3"
         >
           <div className="mb-2.5 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-fg-1">

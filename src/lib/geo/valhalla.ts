@@ -1,7 +1,8 @@
 import type { Feature, Polygon } from "geojson";
-import type { IsochronePolygon, OriginPin, TravelMode } from "@/lib/types";
+import type { IsochronePolygon, OriginPin, Place, TravelMode } from "@/lib/types";
 
 const VALHALLA_URL = "https://valhalla1.openstreetmap.de/isochrone";
+const VALHALLA_MATRIX_URL = "https://valhalla1.openstreetmap.de/sources_to_targets";
 
 interface CacheEntry {
   polygon: IsochronePolygon;
@@ -244,4 +245,133 @@ export async function fetchValhallaIsochrone(pin: OriginPin): Promise<{
 
   inFlightRequests.set(key, promise);
   return promise;
+}
+
+interface MatrixCacheEntry {
+  minutesByPlaceId: Map<string, number>;
+  expiresAt: number;
+}
+
+const matrixCache = new Map<string, MatrixCacheEntry>();
+const MAX_MATRIX_TARGETS = 50;
+
+/**
+ * Fetches exact road-network travel minutes from Valhalla /sources_to_targets
+ * so displayed per-person travel times match the Valhalla isochrone boundaries.
+ * Returns a map of placeId -> { [originId]: minutes } or null if unavailable.
+ */
+export async function fetchValhallaTravelMatrix(
+  origins: OriginPin[],
+  places: Place[]
+): Promise<Map<string, Record<string, number>> | null> {
+  if (origins.length === 0 || places.length === 0) return null;
+
+  const targetSlice = places.slice(0, MAX_MATRIX_TARGETS);
+  const byMode = new Map<TravelMode, OriginPin[]>();
+  for (const o of origins) {
+    const arr = byMode.get(o.mode) ?? [];
+    arr.push(o);
+    byMode.set(o.mode, arr);
+  }
+
+  const combined = new Map<string, Record<string, number>>();
+  let anyRouted = false;
+
+  const modeEntries = Array.from(byMode.entries());
+  await Promise.all(
+    modeEntries.map(async ([mode, modeOrigins]) => {
+      const targetSig = targetSlice.map((p) => p.id).join(",");
+      const uncachedOrigins: OriginPin[] = [];
+
+      for (const o of modeOrigins) {
+        const mKey = `${o.lat.toFixed(4)}:${o.lng.toFixed(4)}:${mode}:${targetSig}`;
+        const hit = matrixCache.get(mKey);
+        if (hit && Date.now() < hit.expiresAt) {
+          anyRouted = true;
+          for (const [placeId, mins] of hit.minutesByPlaceId.entries()) {
+            const rec = combined.get(placeId) ?? {};
+            rec[o.id] = mins;
+            combined.set(placeId, rec);
+          }
+        } else {
+          uncachedOrigins.push(o);
+        }
+      }
+
+      if (uncachedOrigins.length === 0) return;
+
+      await acquireSlot();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await fetch(VALHALLA_MATRIX_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": "EmberReach-Hackathon/1.0",
+            "X-Client-Id": "ember-reach-hackathon",
+          },
+          body: JSON.stringify({
+            sources: uncachedOrigins.map((o) => ({
+              lat: Number(o.lat.toFixed(4)),
+              lon: Number(o.lng.toFixed(4)),
+            })),
+            targets: targetSlice.map((p) => ({
+              lat: Number(p.lat.toFixed(5)),
+              lon: Number(p.lng.toFixed(5)),
+            })),
+            costing: mode,
+          }),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          sources_to_targets?: Array<
+            Array<{ from_index: number; to_index: number; time: number | null }>
+          >;
+        };
+        const rows = json.sources_to_targets;
+        if (!Array.isArray(rows)) return;
+
+        rows.forEach((row, srcIdx) => {
+          const origin = uncachedOrigins[srcIdx];
+          if (!origin || !Array.isArray(row)) return;
+          const perOriginMap = new Map<string, number>();
+
+          for (const cell of row) {
+            const target = targetSlice[cell.to_index];
+            if (!target || typeof cell.time !== "number" || !Number.isFinite(cell.time)) {
+              continue;
+            }
+            const mins = cell.time < 45 ? 1 : Math.max(1, Math.round(cell.time / 60));
+            perOriginMap.set(target.id, mins);
+            const rec = combined.get(target.id) ?? {};
+            rec[origin.id] = mins;
+            combined.set(target.id, rec);
+            anyRouted = true;
+          }
+
+          if (perOriginMap.size > 0) {
+            const mKey = `${origin.lat.toFixed(4)}:${origin.lng.toFixed(4)}:${mode}:${targetSig}`;
+            if (matrixCache.size >= MAX_CACHE_ENTRIES) {
+              const oldest = matrixCache.keys().next().value;
+              if (oldest) matrixCache.delete(oldest);
+            }
+            matrixCache.set(mKey, {
+              minutesByPlaceId: perOriginMap,
+              expiresAt: Date.now() + LIVE_TTL_MS,
+            });
+          }
+        });
+      } catch {
+        // Fallback to calibrated Haversine estimates on timeout/network failure
+      } finally {
+        clearTimeout(timer);
+        releaseSlot();
+      }
+    })
+  );
+
+  return anyRouted ? combined : null;
 }

@@ -177,6 +177,7 @@ export function EmberReachApp() {
   const reachDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const receiptInfoRef = useRef<HTMLDivElement | null>(null);
   const activePlannerUsageRef = useRef<UsageRecord | null>(null);
   const intentGenRef = useRef(0);
 
@@ -285,6 +286,31 @@ export function EmberReachApp() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [placing]);
+
+  useEffect(() => {
+    if (!showReceiptInfo) return;
+    if (isRunning) {
+      setShowReceiptInfo(false);
+      return;
+    }
+    const onDown = (e: MouseEvent) => {
+      if (
+        receiptInfoRef.current &&
+        !receiptInfoRef.current.contains(e.target as Node)
+      ) {
+        setShowReceiptInfo(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowReceiptInfo(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showReceiptInfo, isRunning]);
 
   const hasActiveKey = Boolean(config?.hasModelApiKey || apiKeyInput.trim());
 
@@ -1317,7 +1343,10 @@ export function EmberReachApp() {
 
               {/* Results Header & Compact Consumer Receipt Popover */}
               <div className="sticky top-0 z-10 bg-surface/95 px-4 pb-2.5 pt-3 backdrop-blur-xs">
-                <div className="relative flex items-center justify-between text-[13px] text-fg-3">
+                <div
+                  ref={receiptInfoRef}
+                  className="relative flex items-center justify-between text-[13px] text-fg-3"
+                >
                   <span className="inline-flex items-center gap-1.5">
                     <span>
                       {isRunning && statusMessage
@@ -1331,6 +1360,7 @@ export function EmberReachApp() {
                         type="button"
                         onClick={() => setShowReceiptInfo((v) => !v)}
                         aria-label="About this Muse Ember search"
+                        aria-expanded={showReceiptInfo}
                         className="inline-flex h-6 w-6 items-center justify-center rounded-full text-fg-3 hover:bg-surface-2 hover:text-fg-1"
                       >
                         <Info className="h-3.5 w-3.5" />
@@ -1339,12 +1369,17 @@ export function EmberReachApp() {
                   </span>
 
                   {showReceiptInfo && budget && (
-                    <div className="er-float absolute left-0 top-8 z-30 w-72 rounded-xl p-3 text-xs shadow-e3">
+                    <div
+                      role="dialog"
+                      aria-label="Muse Ember summary"
+                      className="er-float absolute left-0 top-8 z-30 w-72 rounded-xl p-3 text-xs shadow-e3"
+                    >
                       <div className="flex items-center justify-between font-medium text-fg-1">
                         <span>Muse Ember summary</span>
                         <button
                           type="button"
                           onClick={() => setShowReceiptInfo(false)}
+                          aria-label="Close summary"
                           className="text-fg-3 hover:text-fg-1"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -1379,25 +1414,35 @@ export function EmberReachApp() {
                 </div>
 
                 {analyzedPlaces.length > 0 && (
-                  <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
-                    {filterChips.map((chip) => {
-                      const active = activeFilter === chip.id;
-                      return (
-                        <button
-                          key={chip.id}
-                          type="button"
-                          onClick={() => setActiveFilter(chip.id)}
-                          className={`h-8 shrink-0 rounded-full px-3 text-[13px] font-medium tabular-nums transition ${
-                            active
-                              ? "bg-primary-tint text-on-primary-tint"
-                              : "border border-outline bg-surface text-fg-2 hover:bg-surface-1"
-                          }`}
-                        >
-                          {chip.label}
-                          {chip.count != null ? ` ${chip.count}` : ""}
-                        </button>
-                      );
-                    })}
+                  <div
+                    className="mt-2 overflow-hidden"
+                    style={{
+                      maskImage:
+                        "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
+                      WebkitMaskImage:
+                        "linear-gradient(to right, black calc(100% - 20px), transparent 100%)",
+                    }}
+                  >
+                    <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 pr-5">
+                      {filterChips.map((chip) => {
+                        const active = activeFilter === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => setActiveFilter(chip.id)}
+                            className={`h-8 shrink-0 rounded-full px-3 text-[13px] font-medium tabular-nums transition ${
+                              active
+                                ? "bg-primary-tint text-on-primary-tint"
+                                : "border border-outline bg-surface text-fg-2 hover:bg-surface-1"
+                            }`}
+                          >
+                            {chip.label}
+                            {chip.count != null ? ` ${chip.count}` : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1510,73 +1555,74 @@ export function EmberReachApp() {
           onCancelPlacing={() => setPlacing(null)}
         />
 
-        {/* Top Scenario Rail + Pinned + New AI Preset Creator */}
-        <PresetRail
-          builtInPresets={DEMO_PRESETS}
-          customPresets={customPresets}
-          activePresetId={activePresetId}
-          onApplyPreset={applyPreset}
-          onCreatePresetFromAI={handleCreatePresetFromAI}
-          onSaveCurrentPreset={handleSaveCurrentPreset}
-          onDeleteCustomPreset={handleDeleteCustomPreset}
-        />
+        {/* Unified Top Overlay Bar: Scenario Presets + Snug + New on left, Theme (+ Dev Settings) on right */}
+        <div className="pointer-events-none absolute inset-x-4 top-2.5 z-20 flex items-center justify-between gap-2.5">
+          <PresetRail
+            builtInPresets={DEMO_PRESETS}
+            customPresets={customPresets}
+            activePresetId={activePresetId}
+            onApplyPreset={applyPreset}
+            onCreatePresetFromAI={handleCreatePresetFromAI}
+            onSaveCurrentPreset={handleSaveCurrentPreset}
+            onDeleteCustomPreset={handleDeleteCustomPreset}
+          />
 
-        {/* Top-Right Controls: Theme Toggle Only (Settings only when ?dev=1) */}
-        <div className="pointer-events-none absolute right-4 top-3 z-20 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => updateTheme(theme === "light" ? "dark" : "light")}
-            aria-label={
-              theme === "light" ? "Switch to dark mode" : "Switch to light mode"
-            }
-            title={theme === "light" ? "Dark mode" : "Light mode"}
-            className="er-float pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full text-fg-2 transition hover:bg-surface-1 hover:text-fg-1"
-          >
-            {theme === "light" ? (
-              <Moon className="h-4.5 w-4.5" />
-            ) : (
-              <Sun className="h-4.5 w-4.5 text-star" />
-            )}
-          </button>
+          <div className="pointer-events-none flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => updateTheme(theme === "light" ? "dark" : "light")}
+              aria-label={
+                theme === "light" ? "Switch to dark mode" : "Switch to light mode"
+              }
+              title={theme === "light" ? "Dark mode" : "Light mode"}
+              className="er-float pointer-events-auto flex h-10 w-10 items-center justify-center rounded-full text-fg-2 transition hover:bg-surface-1 hover:text-fg-1"
+            >
+              {theme === "light" ? (
+                <Moon className="h-4.5 w-4.5" />
+              ) : (
+                <Sun className="h-4.5 w-4.5 text-star" />
+              )}
+            </button>
 
-          {devMode && (
-            <div className="pointer-events-auto relative">
-              <button
-                type="button"
-                onClick={() => setSettingsOpen((v) => !v)}
-                aria-label="Open developer settings"
-                title="Developer settings"
-                className="er-float relative flex h-10 w-10 items-center justify-center rounded-full text-fg-2 transition hover:bg-surface-1 hover:text-fg-1"
-              >
-                <SlidersHorizontal className="h-4.5 w-4.5" />
-                <span
-                  className={`absolute right-2 top-2 h-2 w-2 rounded-full ring-2 ring-surface ${
-                    hasActiveKey ? "bg-good" : "bg-warn"
-                  }`}
+            {devMode && (
+              <div className="pointer-events-auto relative">
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen((v) => !v)}
+                  aria-label="Open developer settings"
+                  title="Developer settings"
+                  className="er-float relative flex h-10 w-10 items-center justify-center rounded-full text-fg-2 transition hover:bg-surface-1 hover:text-fg-1"
+                >
+                  <SlidersHorizontal className="h-4.5 w-4.5" />
+                  <span
+                    className={`absolute right-2 top-2 h-2 w-2 rounded-full ring-2 ring-surface ${
+                      hasActiveKey ? "bg-good" : "bg-warn"
+                    }`}
+                  />
+                </button>
+
+                <SettingsMenu
+                  open={settingsOpen}
+                  onClose={() => setSettingsOpen(false)}
+                  theme={theme}
+                  onThemeChange={updateTheme}
+                  hasActiveKey={hasActiveKey}
+                  hasGooglePlacesKey={Boolean(config?.hasGooglePlacesKey)}
+                  dataSource={dataSource}
+                  onDataSourceChange={(src) => {
+                    setDataSource(src);
+                    setSettingsOpen(false);
+                    runSearch({ dataSource: src });
+                  }}
+                  includeVision={includeVision}
+                  onIncludeVisionChange={setIncludeVision}
+                  useLocalCache={useLocalCache}
+                  onUseLocalCacheChange={setUseLocalCache}
+                  onOpenApiKeyModal={() => setShowKeyModal(true)}
                 />
-              </button>
-
-              <SettingsMenu
-                open={settingsOpen}
-                onClose={() => setSettingsOpen(false)}
-                theme={theme}
-                onThemeChange={updateTheme}
-                hasActiveKey={hasActiveKey}
-                hasGooglePlacesKey={Boolean(config?.hasGooglePlacesKey)}
-                dataSource={dataSource}
-                onDataSourceChange={(src) => {
-                  setDataSource(src);
-                  setSettingsOpen(false);
-                  runSearch({ dataSource: src });
-                }}
-                includeVision={includeVision}
-                onIncludeVisionChange={setIncludeVision}
-                useLocalCache={useLocalCache}
-                onUseLocalCacheChange={setUseLocalCache}
-                onOpenApiKeyModal={() => setShowKeyModal(true)}
-              />
-            </div>
-          )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Full Budget Ledger Pill (shown in ?dev=1 mode) */}
@@ -1593,7 +1639,11 @@ export function EmberReachApp() {
       </main>
 
       {/* Mobile Map / List Floating Toggle Pill */}
-      <div className="pointer-events-none fixed bottom-5 left-1/2 z-30 -translate-x-1/2 md:hidden">
+      <div
+        className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 md:hidden ${
+          sidebarOpen ? "bottom-5" : "bottom-10"
+        }`}
+      >
         <button
           type="button"
           onClick={() => setSidebarOpen((v) => !v)}

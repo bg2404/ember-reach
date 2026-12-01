@@ -328,12 +328,27 @@ function MapLibreFallbackView({
     map.on("load", () => {
       styleReadyRef.current = true;
       syncZones(map, isochroneRef.current);
+      if (isochroneRef.current?.bbox) {
+        const key = isochroneRef.current.bbox.map((n) => n.toFixed(4)).join(",");
+        if (key !== fittedBboxRef.current) {
+          fittedBboxRef.current = key;
+          fitToIsochrone(isochroneRef.current);
+        }
+      }
+      prevThemeRef.current = themeRef.current;
       loadStyle(map, themeRef.current);
     });
 
     map.on("style.load", () => {
       styleReadyRef.current = true;
       syncZones(map, isochroneRef.current);
+      if (isochroneRef.current?.bbox) {
+        const key = isochroneRef.current.bbox.map((n) => n.toFixed(4)).join(",");
+        if (key !== fittedBboxRef.current) {
+          fittedBboxRef.current = key;
+          fitToIsochrone(isochroneRef.current);
+        }
+      }
       scheduleDeclutter();
     });
 
@@ -376,8 +391,10 @@ function MapLibreFallbackView({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !styleReadyRef.current) return;
-    syncZones(map, isochrone);
+    if (!map) return;
+    if (styleReadyRef.current) {
+      syncZones(map, isochrone);
+    }
     if (isochrone?.bbox) {
       const key = isochrone.bbox.map((n) => n.toFixed(4)).join(",");
       if (key !== fittedBboxRef.current) {
@@ -493,7 +510,7 @@ function MapLibreFallbackView({
 
   return (
     <div className="relative h-full w-full" data-basemap="map">
-      <div ref={containerRef} className="h-full w-full" />
+      <div ref={containerRef} className="relative z-0 isolate h-full w-full" />
 
       <MapChrome
         origins={origins}
