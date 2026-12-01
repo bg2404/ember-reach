@@ -19,21 +19,20 @@ interface PresetRailProps {
   onDeleteCustomPreset: (preset: PresetScenario) => void;
 }
 
+function shortModeWord(mode: OriginPin["mode"]): string {
+  if (mode === "pedestrian") return "walk";
+  if (mode === "bicycle") return "bike";
+  return "drive";
+}
+
 function buildTooltip(preset: PresetScenario): string {
   if (!preset.origins.length) return preset.subtitle;
-  const names = preset.origins.map((o) => originDisplayName(o)).join(" & ");
-  const places = preset.origins
-    .map((o) => o.label.replace(/\s*\([^)]*\)/g, "").trim())
-    .slice(0, 3)
-    .join(" × ");
-  const mins = preset.origins[0]?.minutes ?? 15;
-  const mode =
-    preset.origins[0]?.mode === "pedestrian"
-      ? "walk"
-      : preset.origins[0]?.mode === "bicycle"
-        ? "bike"
-        : "drive";
-  return `${names} · ${places} · ${mins} min ${mode}`;
+  return preset.origins
+    .map((o) => {
+      const place = o.label.replace(/\s*\([^)]*\)/g, "").trim();
+      return `${originDisplayName(o)} (${place}, ${o.minutes}m ${shortModeWord(o.mode)})`;
+    })
+    .join(" · ");
 }
 
 export function PresetRail({

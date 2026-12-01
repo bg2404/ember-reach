@@ -71,9 +71,9 @@ const MODES: Array<{ id: TravelMode; label: string; icon: React.ReactNode }> = [
 ];
 
 const TRY_SAYING_EXAMPLES = [
-  "Jason in South Beach & Lucia in Little Havana, 15m drive, candlelit wine bar",
-  "Switch to rooftop tacos with waterfront views",
-  "Add Raul driving 20 min from Key Biscayne",
+  "Jason walking 15m from Brickell & Lucia driving 25m from Aventura, rooftop cocktails",
+  "Switch to waterfront seafood with patio seating",
+  "Add Raul biking 20 min from Coconut Grove",
 ];
 
 function shortPlaceName(label: string): string {
